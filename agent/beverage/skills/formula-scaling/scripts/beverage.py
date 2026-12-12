@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic client for the MTL Craft beverage API.
 
-The agent never does formula arithmetic. This script calls the beverage
+For saved recipe arithmetic this script calls the beverage
 service, which scales using exact rational arithmetic, and prints the result as
 JSON. Its formula writes are `save` (a recipe Ashley sends is saved and
 approved in one step, her rule 2026-10-20) and the recipe tests `test`,
@@ -21,6 +21,9 @@ import argparse
 import json
 import os
 import sys
+import re
+import unicodedata
+from pathlib import Path
 import urllib.error
 import urllib.request
 
@@ -136,9 +139,59 @@ def _call(path, token, body=None):
         )
 
 
-def cmd_list(_args):
+def _recipe_kind(search):
+    """Ask the installed Jev adapter for ordering only. Never pass recipe rows."""
+    if len(search) > 80 or not all(c.isalpha() or c in " -'’" for c in search):
+        return None
+    profile = Path.home() / ".hermes/profiles/max2"
+    sys.path.insert(0, str(profile / "runtime/max2-hermes-source/skills/email-watcher"))
+    try:
+        from scripts.cells.reliability_jev_shadow import choose
+        from scripts.lib.env import scoped_to_profile
+        with scoped_to_profile(profile / ".env"):
+            answer = choose(
+                {"search": search},
+                "Which type of recipe is requested in `search`?",
+                {"cocktail": "A drink", "jelly": "Jelly, cake or gelatin shot",
+                 "syrup_or_related_product": "Syrup or cordial", "unclear": "Other or ambiguous"},
+                timeout=3,
+            )
+        if (answer.get("jev_status") == "ok" and answer.get("confidence", 0) >= 0.8
+                and answer.get("label") in CATEGORIES):
+            return answer["label"]
+    except Exception:
+        # Search remains functional without the shared adapter or network.
+        return None
+    return None
+
+
+def _words(text):
+    text = unicodedata.normalize("NFKD", text.casefold())
+    return set(re.findall(r"\w+", "".join(c for c in text if not unicodedata.combining(c))))
+
+
+def cmd_list(args):
     base, token = _config()
     result = _call(f"{base}/api/hermes/formulas", token)
+    if args.search:
+        search = args.search.strip()
+        terms = _words(search)
+        # Do not forward free-form messages, quantities or unrelated names.
+        vocabulary = {"cocktail", "drink", "jelly", "shot", "syrup", "cordial", "cake"}
+        for row in result["formulas"]:
+            vocabulary.update(_words(row["name"]))
+        phrase = " ".join(word for word in search.casefold().split() if word in vocabulary)
+        kind = _recipe_kind(phrase) if phrase else None
+        matches = []
+        for row in result["formulas"]:
+            words = _words(row["name"])
+            common = len(terms & words)
+            if common or search.casefold() in row["name"].casefold():
+                rank = (row["name"].casefold() == search.casefold(), common,
+                        kind is not None and row.get("product_category") == kind)
+                matches.append((rank, row))
+        matches.sort(key=lambda match: match[0], reverse=True)
+        result.update(formulas=[row for _, row in matches], count=len(matches), jev_hint=kind)
     print(json.dumps({"ok": True, **result}, indent=2))
 
 
@@ -164,7 +217,7 @@ def cmd_method(args):
     ]
     if not matches:
         _fail(
-            f'No approved formula matches "{args.formula}".',
+            result.get("warning") or f'No matching recipe for "{args.formula}".',
             {"approved_names": [f.get("name") for f in result.get("formulas", [])]},
         )
     if len(matches) > 1:
@@ -178,6 +231,8 @@ def cmd_method(args):
         "name": formula.get("name"),
         "product_category": formula.get("product_category"),
         "method": formula.get("method"),
+        "components": formula.get("components"),
+        "source": formula.get("source"),
     }, indent=2))
 
 
@@ -242,8 +297,7 @@ def cmd_save(args):
 
     No read-back and no token (Ashley 2026-10-20: "I don't want to have to
     approve"). Pass each line as --item "Ingredient|quantity|unit", where unit is
-    gr, ml or unit. Every line needs a number from her or her photo; never guess
-    one. The result's `saved` text is every line that went in: show it to her.
+    the recorded measure, including oz for cocktails. The result's `saved` text is every line that went in: show it to her.
     """
     base, token = _config()
     body = {"name": args.name, "items": _items(args.item)}
@@ -274,7 +328,7 @@ def _items(raw_items):
 def cmd_test(args):
     """A test she made on a date: saved next to the others as
     "<family> - test <YYYY-MM-DD>" and logged with what changed. --made-on is the
-    date she made it, from her; never today by default."""
+    date she made it, including today for a test in progress."""
     base, token = _config()
     body = {"family": args.family, "made_on": args.made_on, "items": _items(args.item)}
     for key in ("change", "method"):
@@ -353,6 +407,10 @@ def cmd_scale(args):
         if args.value is None:
             _fail("--value is required for --mode multiplier")
         request = {"mode": "multiplier", "multiplier": str(args.value)}
+    elif args.mode == "input-grams":
+        if not args.value:
+            _fail("--value is required for --mode input-grams")
+        request = {"mode": "inputGrams", "grams": args.value}
     elif args.mode == "target-yield":
         if args.value is None:
             _fail("--value is required for --mode target-yield")
@@ -466,7 +524,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("list", help="List approved formulas").set_defaults(func=cmd_list)
+    listing = sub.add_parser("list", help="Saved recipes and CRM cocktails")
+    listing.add_argument("--search", help="Short recipe name and type only, no personal details")
+    listing.set_defaults(func=cmd_list)
 
     drafts = sub.add_parser(
         "drafts", help="List UNAPPROVED drafts by name (no quantities)")
@@ -492,7 +552,7 @@ def main():
     scale.add_argument(
         "--mode",
         required=True,
-        choices=["multiplier", "target-yield", "have"],
+        choices=["multiplier", "target-yield", "input-grams", "have"],
         help="have = scale to the quantity of a limiting ingredient on hand",
     )
     scale.add_argument("--value", help="Multiplier or target yield")
@@ -524,11 +584,11 @@ def main():
         help="Leave out to let the server decide: gelatin -> jelly, else syrup")
     save.add_argument(
         "--item", required=True, action="append",
-        help='"Ingredient|quantity|unit" — unit is gr, ml or unit. Repeat per line.')
+        help='"Ingredient|quantity|unit" — keep the recorded unit. Repeat per line.')
     save.add_argument("--method", default=None, help="How it is made, in her words")
     save.set_defaults(func=cmd_save)
 
-    MADE_ON = "YYYY-MM-DD she made it. Required: never guess or default to today."
+    MADE_ON = "YYYY-MM-DD she made it. Use today for a test in progress."
     test = sub.add_parser(
         "test", help="Save a test she made on a date, next to the earlier ones")
     test.add_argument("--family", required=True, help='The recipe, e.g. "Spicy Mango Jelly"')
@@ -537,7 +597,7 @@ def main():
     test.add_argument("--category", default=None, choices=CATEGORIES)
     test.add_argument(
         "--item", required=True, action="append",
-        help='"Ingredient|quantity|unit" — unit is gr, ml or unit. Repeat per line.')
+        help='"Ingredient|quantity|unit" — keep the recorded unit. Repeat per line.')
     test.add_argument("--method", default=None, help="How it is made, in her words")
     test.set_defaults(func=cmd_test)
 

@@ -45,9 +45,9 @@ class InventoryReadTests(unittest.TestCase):
         self.assertNotIn("cost", result["items"][0])
         self.assertIn("category=syrups", calls[0].full_url)
 
-    def test_unmaintained_pickup_and_unknown_command_refuse_without_network_call(self):
+    def test_retired_pickup_command_and_unknown_command_refuse_without_network_call(self):
         with patch.object(inventory, "_get") as get:
-            with self.assertRaisesRegex(ValueError, "not maintained"):
+            with self.assertRaisesRegex(ValueError, "Unsupported"):
                 inventory.run("pickup")
             with self.assertRaisesRegex(ValueError, "Unsupported"):
                 inventory.run("restock")

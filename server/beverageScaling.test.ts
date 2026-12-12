@@ -279,3 +279,14 @@ describe("scaleFormula — refusals", () => {
     ).toThrow(/planned yield/i);
   });
 });
+
+it("normalizes by total ingredient weight even without a finished yield", () => {
+  const request = { mode: "inputGrams", grams: "100" } as const;
+  const result = scaleFormula({ ...CORDIAL, intendedYieldValue: null }, request);
+  expect(result.scaledYield).toBeNull();
+  expect(result.components.map(c => c.scaledQuantity)).toEqual(["50", "50"]);
+  const grams = scaleFormula(JALAPENO, request);
+  expect(grams.factor.exact).toBe("2/865");
+  expect(grams.components[0]).toMatchObject({ unit: "gr", scaledQuantityExact: "8000/173" });
+  expect(() => scaleFormula({ ...CORDIAL, components: [{ ...CORDIAL.components[0], unit: "ml" }] }, request)).toThrow(/mass|weight/);
+});

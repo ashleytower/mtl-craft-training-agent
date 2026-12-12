@@ -1,6 +1,6 @@
 ---
 name: solid-wiggles
-description: "Use when asked about the cookbook Solid Wiggles by Jena Derman and Jack Schramm: jelly shots and jelly cakes, sheet gelatin, clarifying juice (Pectinex, kieselsol, chitosan), the tools, brands and ingredients the book names, or what the book recommends or warns against. Searches the summaries held for that book and cites them. Never supplies a house recipe or a quantity to weigh out."
+description: "Use when asked about the cookbook Solid Wiggles by Jena Derman and Jack Schramm: jelly shots and jelly cakes, sheet gelatin, clarifying juice (Pectinex, kieselsol, chitosan), the tools, brands and ingredients the book names, or what the book recommends or warns against. Searches the summaries held for that book and cites them. Use formula-scaling for measured trials."
 metadata:
   version: "1.0.0"
   created_from_session: "2026-09-21 Solid Wiggles book sources"
@@ -54,7 +54,7 @@ Say the Solid Wiggles sources do not answer it. Do **not** answer from general b
 
 ## Never a house measure
 
-Amounts in these sources are the book's (and, for a summary, unchecked). They are not MTL Craft formulas and not something to weigh out for an event. Scaling, batching or costing anything is `formula-scaling`, and only approved formulas scale. Do not do arithmetic on a number from this book.
+Amounts in these sources are the book's (and, for a summary, unchecked). They are not MTL Craft formulas and not something to weigh out for an event. For a measured adaptation, use formula-scaling and give a suggested trial with calculated quantities. Distinguish your suggestion from the book and any saved house recipe.
 
 ## Where to buy is not held
 

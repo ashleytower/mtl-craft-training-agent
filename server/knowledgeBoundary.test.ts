@@ -103,6 +103,7 @@ function code(source: string): string {
  */
 const ALLOWED_BEVERAGE_CALLS = [
   "listApprovedFormulas",
+  "listCrmRecipes", // Read-only cocktail quantities, including drinks without a draft.
   "listFormulaDrafts",
   "searchKnowledge",
   "knowledgeCoverage",
@@ -152,7 +153,7 @@ describe("the agent surface cannot write", () => {
     expect(unexpected).toEqual([]);
     // And the allowlist must not have rotted into naming things that are gone.
     for (const name of ALLOWED_BEVERAGE_CALLS) {
-      expect(beverageClientSource).toMatch(new RegExp(`export function ${name}\\b`));
+      expect(beverageClientSource).toMatch(new RegExp(`export (?:async )?function ${name}\\b`));
     }
   });
 

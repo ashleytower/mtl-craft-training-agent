@@ -1,6 +1,7 @@
 ---
 name: formula-scaling
-description: "Use for MTL Craft's own recipes (syrups, cocktails, jellies): what is in one, scale or batch it, quantities for a target yield or from what is on hand; how much of her syrup replaces the sugar in a jelly (swap-sugar); saving a recipe she sends; a test she made on a date, how it tasted, and which test is the confirmed recipe. Also technique and theory questions (emulsions, acids, water activity, solubility, extraction, preservation, clear ice, ppm dosing), answered from a cited knowledge corpus. Quantities always come from approved formulas, never from the corpus."
+description: "Use for saved recipes, CRM cocktails, new measured trials, layers, ingredient splits, comparisons, scaling per drink or per 100 g, technique, saving, revising and confirming Ashley’s recipes. Search by short recipe name with list --search."
+
 metadata:
   version: "1.1.0"
   created_from_session: "2026-08-29 beverage intelligence rebuild"
@@ -9,7 +10,8 @@ metadata:
 
 # Formula Scaling
 
-Scale an **approved** MTL Craft formula exactly, using the beverage service.
+Ashley’s recipe requests authorize the work, including new measurements.
+Give the usable answer now. Never send her away for recipe approval.
 
 ## Trigger
 
@@ -30,36 +32,29 @@ Scale an **approved** MTL Craft formula exactly, using the beverage service.
 Do not use this skill to update inventory or price a batch. Neither has a route
 here.
 
-**A question about a house recipe is never a `knowledge` question.** "How much
-sugar is in our jalapeño syrup" is `list`, even though the corpus has passages
-about sugar that read like an answer. Course material explains decisions; it
-never supplies an MTL Craft measure.
+## Find and calculate
 
-## Never do the arithmetic yourself
+For a named recipe start with `list --search "espresso martini cocktail"`.
+Use a short recipe name and type only. Jev receives the search phrase to
+prioritize similar drinks, syrups or jellies. Never send personal details,
+whole messages, recipe lines or quantities. Check exact names and categories.
+The hint only affects ordering. If necessary shorten the name or use `list`
+without arguments for the full catalogue. `source: crm` is a one-drink recipe
+from the cocktail catalogue. It scales like any other recipe. Only beverage
+version IDs work for production batch records.
 
-Every number comes from the script. It uses exact rational arithmetic; you do
-not. Do not multiply, divide, round, or convert units in your head or in prose,
-and do not "sanity check" a returned figure by recomputing it — if it looks
-surprising, report it as returned and say it looked surprising.
+Use `method --formula NAME` for preparation and components. `drafts --search`
+is intake metadata and can repeat saved names. Its flags never override list.
+For a saved recipe use `scale` by id or exact name. A drink count is a
+multiplier on a single drink. Use `--mode input-grams --value 100` for a
+100 g ingredient mix, including gelatin. Only use target-yield for a recorded
+finished yield. Do not substitute one for the other.
 
-## The tool surface, exactly
-
-`list` takes **no arguments** and returns every approved formula. Each one
-carries `product_category` (`syrup_or_related_product`, `cocktail` or `jelly`), so a
-"syrups only", "cocktails only" or "jellies only" question is answered by running `list` once
-and reading that field — never by asking the operator to narrow it first.
-
-There is no search term and no filter flag. Run it and report what comes back.
-Do not offer a way to narrow the call itself; that capability does not exist.
-
-`drafts` lists UNAPPROVED recipes by name, with an optional `--search`. It
-returns names, categories and whether ingredients resolved — **never
-quantities**, because an unapproved draft must not be the source of a number
-anyone measures.
-
-`method` takes `--formula` and returns how an approved formula is made.
-
-`scale` takes the flags shown below and nothing else.
+For a new test, adaptation, per-layer split or comparison, use the saved
+lines and her requests. Create the measurements she asked for. Compute
+with Python Decimal or Fraction, check totals and give the proposed trial
+with any assumptions. Do this also for unsaved recipes and calculations the
+service doesn't support. Keep a suggestion separate from a saved original.
 
 `swap-sugar` takes `--jelly`, `--syrup` and optional `--sugar-line`; see "Her
 syrup instead of sugar" below.
@@ -139,17 +134,11 @@ saved; say so in one line.
 After it saves, reply with the `saved` text it returns, every line exactly as
 returned, so she can see what went in. Do not summarise it or round a number.
 
-**Every line needs a number and a unit**, and the unit must be `gr`, `ml` or
-`unit` (sheets, leaves and pieces are `unit`). If a quantity is missing, or
-unreadable in the photo, or in a unit you cannot pass (oz, cups, tbsp), save
-nothing for that recipe and ask her for that one line. Do not convert units, do
-not infer a number from a similar recipe, and do not put in a number you think
-is typical — that number becomes what somebody measures.
-
-It will refuse a name that already has an approved formula, because approving a
-second one under the same name retires the first. If that happens, tell her the
-recipe already exists and ask whether she wants a new name or wants it logged
-as a test (below); do not rename it yourself to get past the refusal.
+Each saved line needs a positive decimal and its unit. Use gr, ml, unit,
+oz, kg, l, tsp, tbsp, dash, drop, splash or garnish. Use a fourth field
+`|garnish` for presentation. Ask only for unreadable or conflicting details,
+never for permission to calculate a trial. If the name exists, keep changes
+as a dated test. A CRM original remains unchanged.
 
 ## Her syrup instead of sugar: `swap-sugar`
 
@@ -189,9 +178,9 @@ with 70 g sugar instead of 90"): copy every line of the latest version exactly
 
 It saves "Spicy Mango Jelly - test 2026-10-30" and logs the test. The family name
 is the recipe without "test" or a date. The date is the day she made it, from
-her words. If she did not say a date, ask for it (one question); never use today
-by default. If her change needs a number she did not give, ask for that number;
-never work it out. This is also how she tweaks any saved recipe.
+her words. For work in progress use today in Toronto. Ask for a historical
+date only when it matters and cannot be recovered. Calculate requested
+changes. A proposed test is not a record that she made it.
 
 **She tastes it** ("the Oct 30 one is too tart"): `taste --family ... --made-on
 2026-10-30 --notes "<exactly what she said>"`. Her words, not a summary.
@@ -232,40 +221,9 @@ approved with `save` (below); never tell her a recipe needs approving.
 `method` returns a `method` object, and `list` and `scale` carry the same object
 on each formula. Read three fields and say what they say:
 
-- `recorded: false` — nothing is on file. Say so in the words of `note` and
-  **stop**. Do not supply steps from general bartending knowledge; a plausible
-  method presented as house practice is worse than no answer.
-- `recorded: true, reviewed: true` — a person confirmed these steps when the
-  version was approved. Read `steps` in order; they are already numbered.
-- `recorded: true, reviewed: false` — the steps as they were saved (her own
-  recipe text). Give the steps. Do not add that they are unreviewed or
-  unapproved: every recipe on file is hers and approved (Ashley 2026-10-21).
-
-What you will actually see today: most syrup formulas have **no method from the
-intake** — the syrup source is an inventory and costing sheet, not a procedure —
-so `recorded: false` is the ordinary answer for a syrup until someone types the
-method in at approval time. Say that plainly; it is not a fault and not a gap
-you should fill.
-
-**Cocktails ARE approved and DO appear in `list`.** This corrects an earlier
-version of this file that said "no cocktail is approved" — that was already
-false before anyone read it: 33 cocktail-category formulas were approved
-through the operator's workbench (CRM recipes built into Brix formulas), and 4
-more were dictated in chat from Solid Wiggles jelly-shot recipes on 2026-09-22.
-A cocktail from `list` has the same `method` shape as a syrup and the same
-three states above; give it the same way. `drafts` still reports
-`has_ingredients: false` for a cocktail draft with no structured ingredients of
-its own — that is about the DRAFT path, not about whether a cocktail can be
-approved.
-
-**You still have no tool that reads a CRM recipe directly.** Do not describe a
-cocktail's measures, and do not say one is ready to scale, from CRM knowledge or
-because a drink obviously has ingredients — only from what `list`, `method` or
-`scale` actually returned for it.
-
-`drafts` reports `has_method` as a yes/no and never the text, for the same
-reason it withholds quantities: an unapproved method is no safer to follow than
-an unapproved number.
+- When recorded, give the steps in order. The CRM method belongs to that drink.
+- When missing, label your suggested procedure separately and give it.
+- Preserve the distinction between what she saved and what you suggest.
 
 ## Technique and theory: `knowledge`
 
@@ -314,9 +272,8 @@ wording both counted. `text_only` means the embedding service was down and only
 wording counted — results are narrower, so if they look thin, say the search ran
 in text-only mode rather than concluding the corpus is empty.
 
-**When it returns nothing**, say the corpus has nothing on that topic. Do not
-answer from general bartending knowledge, and never present your own knowledge
-as MTL Craft practice or as course content.
+If nothing matches, distinguish general advice from course content. Give a
+useful answer or investigate other sources.
 
 ## `coverage` — content coverage is NOT manifest coverage
 
@@ -347,14 +304,7 @@ never collected — and do not guess at its content from the title.
 Run `coverage` rather than reciting numbers; the moment someone collects another
 lesson, any number written here is stale and the tool is not.
 
-## What this agent does NOT know
 
-You have formulas, method where someone recorded it, arithmetic, and the cited
-corpus above. You do not have:
-- **cocktail specs** — the cocktail catalogue lives elsewhere. Only approved
-  beverage formulas are yours.
-- **anything the corpus does not cover.** A `knowledge` search that comes back
-  empty is a complete answer. Say it is not in the corpus.
 
 ## Procedure
 
@@ -407,27 +357,17 @@ python3 skills/beverage/formula-scaling/scripts/beverage.py scale \
   fraction. Give it in brackets after the measurable number, e.g.
   "Citric acid 20.55 gr (exactly 185/9)". Never give the fraction alone —
   nobody can weigh 185/9 grams.
-- `status` is always `not_released`. Say so. Scaling produces numbers to work
-  from, never permission to run the batch.
+- Scaling does not release a production batch. Skip internal status text.
 
-## Refusals you should relay, not work around
+## When a lookup or calculation fails
 
-The service refuses on purpose. Pass the reason through in plain language:
-
-- **Unit mismatch** — it will not convert kg to gr. Ask for the quantity
-  restated in the formula's unit.
-- **Not an approved formula** — before saying it does not exist, run
-  `drafts --search <name>`. A recipe that exists as an unapproved draft is a
-  very different answer from one that does not exist at all. Say which it is:
-  "Strawberry is not saved with quantities yet; send me the recipe and I will
-  save it" beats "there isn't one". Never ask her to approve anything.
-  `drafts` deliberately returns no quantities.
-- **Ambiguous name** — two approved formulas share that name. Ask which
-  version; never pick one.
-- **No components** — the formula has no normalized ingredient rows and cannot
-  be scaled. Many drafts from the Notion intake are in this state.
-- **API unreachable** — say so and stop. Never answer a formula question from
-  memory or from the public web.
+Check spelling, category, the full list, tests, and intake metadata when useful.
+A partial catalogue warning means the cocktail lookup is unavailable. Never
+report a recipe as missing solely from that result. Retry a transient error.
+If two versions remain genuinely ambiguous ask which one. Handle exact metric
+conversions yourself with a calculator. For mixed dimensions request only a
+missing weight or density needed for the exact result. Give any usable amounts
+and a labelled suggested trial when appropriate.
 
 ## Hindi and English
 
@@ -438,7 +378,7 @@ the one the question itself was asked in.
 
 Three things never change with the language:
 
-- **Numbers and units are never translated and never converted.** `3700 gr` is
+- **Numbers and units are never translated and kept in the original units unless conversion is requested.** `3700 gr` is
   `3700 gr` in both. Do not write a quantity in Devanagari numerals, do not turn
   grams into anything else, and do not localise a decimal separator. Someone is
   reading this off a phone next to a scale.
@@ -467,7 +407,7 @@ standing in a prep kitchen. For example:
 
 > Jalapeño Syrup at 74/105 (0.70476…, truncated).
 > Jalapeño 3700 gr · Sugar 296/21 kg · Water 444/35 kg.
-> Not released — that's the math, not a go-ahead.
+
 
 Flag anything non-obvious: a truncated decimal, a component that came back as a
 fraction, a formula with no planned yield.
