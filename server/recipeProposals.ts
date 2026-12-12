@@ -12,7 +12,7 @@
  *
  * WHAT IT STILL REFUSES
  *
- * A line with no number or with a unit other than gr, ml or unit. A formula key
+ * A line with no number or with an unsupported unit. A formula key
  * that is already approved: migration 127 makes approval supersede every other
  * approved version under the same key, so saving one from chat would silently
  * retire the recipe the bar is using. A cocktail the CRM already owns.
@@ -21,11 +21,12 @@ import type { Express, Request, Response } from "express";
 import { createHash } from "node:crypto";
 import * as beverage from "./beverageClient";
 import { hermesIdentityFromRequest } from "./_core/hermesService";
+import { canonicalUnit } from "../shared/units";
 import { resolveDraftIngredients } from "../shared/ingredients";
 import { ownerForDecision } from "./ownerDecisions";
 
-/** gr, ml, unit. The house units, and the only ones the scaler can reason about. */
-const HOUSE_UNITS = ["gr", "ml", "unit"] as const;
+// Preserve the given dimension. Never convert ounces into a weight or volume.
+const HOUSE_UNITS = ["gr", "ml", "unit", "oz", "kg", "l", "tsp", "tbsp", "dash", "drop", "splash", "garnish"] as const;
 const CATEGORIES = ["syrup_or_related_product", "cocktail", "jelly"] as const;
 const MAX_ITEMS = 40;
 
@@ -109,7 +110,7 @@ export function parseSpec(input: unknown): ParsedSpec {
     if (!/^\d+(\.\d+)?$/.test(qty)) return bad(`"${iname}" has a quantity that is not a number: ${qty}`);
     if (Number(qty) <= 0) return bad(`"${iname}" has a quantity of ${qty}`);
 
-    const unit = typeof it.unit === "string" ? it.unit.trim().toLowerCase() : "";
+    const unit = typeof it.unit === "string" ? canonicalUnit(it.unit) : "";
     if (!HOUSE_UNITS.includes(unit as never)) {
       return bad(`"${iname}" has unit "${unit || "(none)"}", which is not one of ${HOUSE_UNITS.join(", ")}`);
     }

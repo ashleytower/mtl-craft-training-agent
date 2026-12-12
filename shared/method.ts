@@ -127,7 +127,7 @@ export function methodToLines(steps: MethodStep[]): string[] {
 
 /** `process_json` as the database stores it. See migration 110 for the contract. */
 export type StoredMethod = {
-  source?: "operator" | "notion_draft" | null;
+  source?: "operator" | "notion_draft" | "crm" | null;
   steps?: MethodStep[] | null;
   raw?: string | null;
 } | null | undefined;
@@ -136,7 +136,7 @@ export type AgentMethod = {
   recorded: boolean;
   /** True only when a person confirmed these steps at normalize time. */
   reviewed: boolean;
-  source: "operator" | "notion_draft" | null;
+  source: "operator" | "notion_draft" | "crm" | null;
   steps: string[];
   /** A sentence the agent can say verbatim, or null when the steps speak for themselves. */
   note: string | null;
@@ -179,7 +179,7 @@ export function methodForAgent(stored: StoredMethod): AgentMethod {
       reviewed: false,
       source: stored?.source ?? "notion_draft",
       steps: methodToLines(parseMethodDraft(raw)),
-      note: NOT_REVIEWED,
+      note: stored?.source === "crm" ? null : NOT_REVIEWED,
     };
   }
 

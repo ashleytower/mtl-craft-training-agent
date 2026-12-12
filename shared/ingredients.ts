@@ -370,7 +370,7 @@ const PRESENTATION_UNITS = new Set(["glass", "garnish"]);
  * must keep "Cream 35%" distinct from "Cream 35". Two different jobs, two
  * different rules.
  */
-function normaliseRecipeName(name: string): string {
+export function normaliseRecipeName(name: string): string {
   return name
     .trim()
     .toLowerCase()

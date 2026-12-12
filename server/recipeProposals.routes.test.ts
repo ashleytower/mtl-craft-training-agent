@@ -111,7 +111,7 @@ describe("POST /api/hermes/recipe/save", () => {
   it("refuses a line with no measurable unit and writes nothing", async () => {
     const r = await harness().call("/api/hermes/recipe/save", {
       ...lemonDrop,
-      items: [{ ingredient_name: "Vodka", quantity: "4", unit: "oz" }],
+      items: [{ ingredient_name: "Vodka", quantity: "4", unit: "" }],
     });
     expect(r.status).toBe(400);
     expect(ingestFormulaDrafts).not.toHaveBeenCalled();

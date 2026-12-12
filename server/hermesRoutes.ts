@@ -20,13 +20,15 @@ import { embedToLiteral } from "./knowledgeEmbedding";
 import { isLocalTranscript } from "./knowledgeCorpus";
 import { loadedRevision } from "./buildRevision";
 import { parseResearchCandidates } from "./researchCandidates";
+import { crmRecipeToIngredients, normaliseRecipeName } from "@shared/ingredients";
 import { methodForAgent, type StoredMethod } from "@shared/method";
 import { NUMERIC_PATTERN, parseYieldClaim, yieldToken } from "./batchYield";
 
 type ApprovedFormula = {
   id: string;
   formula_key: string;
-  version_number: number;
+  version_number: number | null;
+  source?: "crm";
   name: string;
   product_category: string | null;
   intended_yield_value: string | null;
@@ -39,6 +41,41 @@ type ApprovedFormula = {
     unit: string;
   }>;
 };
+
+// A CRM recipe already describes one drink. Do not create a formula version
+// just to answer a question, or pass a CRM id to the production batch writer.
+async function recipeCatalogue(identity: Parameters<typeof beverage.listApprovedFormulas>[0]) {
+  const [saved, crm] = await Promise.all([
+    beverage.listApprovedFormulas(identity) as Promise<ApprovedFormula[]>,
+    beverage.listCrmRecipes().catch(() => null),
+  ]);
+  const formulas = [...saved];
+  const names = new Set(saved.filter(f => f.product_category === "cocktail")
+    .map(f => normaliseRecipeName(f.name)));
+  const incomplete: string[] = [];
+  for (const drink of crm ?? []) {
+    if (!drink.name.trim() || names.has(normaliseRecipeName(drink.name))) continue;
+    const lines = crmRecipeToIngredients(drink);
+    if (!lines.some(i => i.role === "ingredient") ||
+        lines.some(i => !i.quantity || i.quantity === "0" || !i.unit) ||
+        drink.ingredients.some(i => !i.name?.trim())) {
+      incomplete.push(drink.name);
+      continue;
+    }
+    const id = "crm:" + drink.id;
+    formulas.push({
+      id, formula_key: id, version_number: null, source: "crm",
+      name: drink.name.trim(), product_category: "cocktail",
+      intended_yield_value: "1", intended_yield_unit: "drink",
+      process_json: { source: "crm", raw: drink.method },
+      components: lines.map((i, index) => ({
+        line_number: index + 1, ingredient_name: i.name, quantity: i.quantity!,
+        unit: i.unit!, component_role: i.role,
+      })),
+    });
+  }
+  return { formulas, incomplete, warning: crm ? undefined : "Cocktail catalogue unavailable. Showing saved recipes only." };
+}
 
 /** One approved formula by id or exact name (any case). Never guesses between two. */
 function findApproved(
@@ -53,7 +90,7 @@ function findApproved(
     return {
       status: 404,
       body: {
-        error: `No approved formula matches "${wanted}".`,
+        error: `No saved recipe matches "${wanted}".`,
         approved_names: approved.map(f => f.name),
       },
     };
@@ -62,7 +99,7 @@ function findApproved(
     return {
       status: 409,
       body: {
-        error: `"${wanted}" matches ${matches.length} approved formulas. Use the id.`,
+        error: `"${wanted}" matches ${matches.length} recipes. Use the id.`,
         candidates: matches.map(f => ({ id: f.id, name: f.name, version: f.version_number })),
       },
     };
@@ -199,15 +236,15 @@ export function registerHermesRoutes(app: Express) {
     }
 
     try {
-      const formulas = (await beverage.listApprovedFormulas(
-        identity
-      )) as ApprovedFormula[];
+      const { formulas, incomplete, warning } = await recipeCatalogue(identity);
       res.json({
+        incomplete, warning,
         count: formulas.length,
         formulas: formulas.map(f => ({
           id: f.id,
           name: f.name,
           version: f.version_number,
+          source: f.source ?? "beverage",
           // Carried so a syrup/cocktail question is answerable from this one
           // call, rather than by asking the operator to narrow it.
           product_category: f.product_category,
@@ -489,9 +526,9 @@ export function registerHermesRoutes(app: Express) {
       return;
     }
 
-    let approved: ApprovedFormula[];
+    let catalogue;
     try {
-      approved = (await beverage.listApprovedFormulas(identity)) as ApprovedFormula[];
+      catalogue = await recipeCatalogue(identity);
     } catch (error) {
       res.status(502).json({
         error: error instanceof Error ? error.message : "lookup failed",
@@ -499,9 +536,15 @@ export function registerHermesRoutes(app: Express) {
       return;
     }
 
-    const found = findApproved(approved, formula);
+    const found = findApproved(catalogue.formulas, formula);
     if ("status" in found) {
-      res.status(found.status).json(found.body);
+      if (found.status === 404 && catalogue.warning) {
+        res.status(503).json({ error: catalogue.warning });
+      } else if (found.status === 404 && catalogue.incomplete.some(n => n.trim().toLowerCase() === formula.trim().toLowerCase())) {
+        res.status(422).json({ error: "Cocktail found but its ingredient measurements are incomplete." });
+      } else {
+        res.status(found.status).json(found.body);
+      }
       return;
     }
 
@@ -509,6 +552,7 @@ export function registerHermesRoutes(app: Express) {
       const result = scaleFormula(toNormalized(found.formula), scaleRequest);
       res.json({
         ...result,
+        source: found.formula.source ?? "beverage",
         // Scaling is when someone is about to make the thing, so the method
         // belongs in this response rather than behind another call.
         method: methodForAgent(found.formula.process_json),

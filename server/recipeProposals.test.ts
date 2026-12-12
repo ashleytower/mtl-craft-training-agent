@@ -180,3 +180,9 @@ describe("jelly is a category, and a gelatin recipe with no category is a jelly"
     expect(parseSpec(body({ product_category: "cocktail", items: gel })).spec?.product_category).toBe("cocktail");
   });
 });
+
+it("preserves cocktail ounces and recognizes gram labels on saves and tests", () => {
+  const raw = body({product_category: "cocktail", items: [{ingredient_name: "Gin", quantity: "1.5", unit: "oz"}]});
+  expect(parseSpec(raw).spec?.items[0].unit).toBe("oz");
+  expect(parseSpec(body({items: [{ingredient_name: "Sugar", quantity: "10", unit: "g"}]})).spec?.items[0].unit).toBe("gr");
+});

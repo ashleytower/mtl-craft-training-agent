@@ -8,7 +8,7 @@
  * fraction is always the answer of record, and the decimal rendering is a
  * convenience that is explicitly flagged when it had to be truncated.
  *
- * This module does no I/O, converts no units, substitutes no ingredients,
+ * This module does no I/O, substitutes no ingredients,
  * touches no stock, computes no cost, and never releases a batch.
  */
 
@@ -42,6 +42,7 @@ export type NormalizedFormula = {
 
 export type ScaleRequest =
   | { mode: "multiplier"; multiplier: Quantity }
+  | { mode: "inputGrams"; grams: Quantity }
   | { mode: "targetYield"; targetYieldValue: Quantity }
   | {
       mode: "limitingIngredient";
@@ -210,6 +211,19 @@ function resolveFactor(formula: NormalizedFormula, request: ScaleRequest): Ratio
       throw new Error("Multiplier must be positive");
     }
     return factor;
+  }
+
+  if (request.mode === "inputGrams") {
+    const weights = formula.components.map(c => {
+      const unit = canonicalUnit(c.unit);
+      if (unit !== "gr" && unit !== "kg") {
+        throw new Error(`Need the weight of ${c.ingredientName} in grams to calculate total input mass`);
+      }
+      const amount = parseRational(c.quantity, c.ingredientName);
+      if (!isPositive(amount)) throw new Error("Ingredient weights must be positive");
+      return unit === "kg" ? multiply(amount, { n: 1000n, d: 1n }) : amount;
+    });
+    return divide(parseRational(request.grams, "Input grams"), sum(weights));
   }
 
   if (request.mode === "targetYield") {
