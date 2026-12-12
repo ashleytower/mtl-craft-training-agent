@@ -46,6 +46,10 @@ class TestSearch(unittest.TestCase):
         for text in ["Test 12345", "hello@example.com", "a" * 100, "a\nb"]:
             self.assertIsNone(b._recipe_kind(text))
 
+    def test_search_strips_unrelated_words_before_jev(self):
+        _, _, jev = self.command("list", "--search", "for Yolanda espresso martini")
+        jev.assert_called_once_with("espresso martini")
+
     def test_input_weight(self):
         _, api, _ = self.command("scale", "--formula", "Test", "--mode", "input-grams", "--value", "100")
         self.assertEqual(api.call_args.args[-1]["request"], {"mode": "inputGrams", "grams": "100"})

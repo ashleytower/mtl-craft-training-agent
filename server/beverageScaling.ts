@@ -214,15 +214,8 @@ function resolveFactor(formula: NormalizedFormula, request: ScaleRequest): Ratio
   }
 
   if (request.mode === "inputGrams") {
-    const weights = formula.components.map(c => {
-      const unit = canonicalUnit(c.unit);
-      if (unit !== "gr" && unit !== "kg") {
-        throw new Error(`Need the weight of ${c.ingredientName} in grams to calculate total input mass`);
-      }
-      const amount = parseRational(c.quantity, c.ingredientName);
-      if (!isPositive(amount)) throw new Error("Ingredient weights must be positive");
-      return unit === "kg" ? multiply(amount, { n: 1000n, d: 1n }) : amount;
-    });
+    const weights = formula.components.map(c => parseRational(c.quantity, c.ingredientName));
+    if (!weights.every(isPositive)) throw new Error("Ingredient weights must be positive");
     return divide(parseRational(request.grams, "Input grams"), sum(weights));
   }
 
@@ -264,6 +257,23 @@ export function scaleFormula(
     throw new Error(
       `${formula.name} has no normalized component rows, so there is nothing to scale`
     );
+  }
+
+  // Keep the display unit in grams too. Truncating a small portion in kg
+  // to two decimals would discard up to ten grams per ingredient.
+  if (request.mode === "inputGrams") {
+    const components = formula.components.map(c => {
+      const unit = canonicalUnit(c.unit);
+      if (unit === "gr") return c;
+      if (unit !== "kg") {
+        throw new Error(`Need the weight of ${c.ingredientName} in grams to calculate total input mass`);
+      }
+      const grams = multiply(parseRational(c.quantity, c.ingredientName), { n: 1000n, d: 1n });
+      const decimal = toDecimal(grams);
+      if (!decimal.isExact) throw new Error("Too many decimal places in ingredient weight");
+      return { ...c, unit: "gr", quantity: decimal.text };
+    });
+    formula = { ...formula, components };
   }
 
   const factor = resolveFactor(formula, request);

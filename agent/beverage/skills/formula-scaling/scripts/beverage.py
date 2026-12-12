@@ -176,7 +176,12 @@ def cmd_list(args):
     if args.search:
         search = args.search.strip()
         terms = _words(search)
-        kind = _recipe_kind(search)
+        # Do not forward free-form messages, quantities or unrelated names.
+        vocabulary = {"cocktail", "drink", "jelly", "shot", "syrup", "cordial", "cake"}
+        for row in result["formulas"]:
+            vocabulary.update(_words(row["name"]))
+        phrase = " ".join(word for word in search.casefold().split() if word in vocabulary)
+        kind = _recipe_kind(phrase) if phrase else None
         matches = []
         for row in result["formulas"]:
             words = _words(row["name"])

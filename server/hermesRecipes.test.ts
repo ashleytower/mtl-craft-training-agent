@@ -60,3 +60,8 @@ it("keeps saved recipes usable during CRM outages and reports partial results", 
   expect((await read(saved.name)).status).toBe(200);
   expect((await read(martini.name)).status).toBe(503);
 });
+it("isolates malformed CRM records from other recipes", async () => {
+  vi.mocked(listCrmRecipes).mockResolvedValue([martini, { ...martini, name: "Incomplete", ingredients: [null as never] }]);
+  expect((await read()).body.incomplete).toEqual(["Incomplete"]);
+  expect((await read(saved.name)).status).toBe(200);
+});

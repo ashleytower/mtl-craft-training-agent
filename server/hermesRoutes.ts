@@ -55,10 +55,16 @@ async function recipeCatalogue(identity: Parameters<typeof beverage.listApproved
   const incomplete: string[] = [];
   for (const drink of crm ?? []) {
     if (!drink.name.trim() || names.has(normaliseRecipeName(drink.name))) continue;
+    if (drink.ingredients.some(i => !i || typeof i.name !== "string" || !i.name.trim()
+        || (i.type != null && typeof i.type !== "string")
+        || (i.unit != null && typeof i.unit !== "string")
+        || (i.quantityPerDrink != null && !["number", "string"].includes(typeof i.quantityPerDrink)))) {
+      incomplete.push(drink.name);
+      continue;
+    }
     const lines = crmRecipeToIngredients(drink);
     if (!lines.some(i => i.role === "ingredient") ||
-        lines.some(i => !i.quantity || i.quantity === "0" || !i.unit) ||
-        drink.ingredients.some(i => !i.name?.trim())) {
+        lines.some(i => !i.quantity || i.quantity === "0" || !i.unit)) {
       incomplete.push(drink.name);
       continue;
     }
@@ -67,7 +73,7 @@ async function recipeCatalogue(identity: Parameters<typeof beverage.listApproved
       id, formula_key: id, version_number: null, source: "crm",
       name: drink.name.trim(), product_category: "cocktail",
       intended_yield_value: "1", intended_yield_unit: "drink",
-      process_json: { source: "crm", raw: drink.method },
+      process_json: { source: "crm", raw: typeof drink.method === "string" ? drink.method : null },
       components: lines.map((i, index) => ({
         line_number: index + 1, ingredient_name: i.name, quantity: i.quantity!,
         unit: i.unit!, component_role: i.role,
