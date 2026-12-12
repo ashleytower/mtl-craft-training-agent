@@ -169,6 +169,7 @@ def _recipe_kind(search):
 
 def _words(text):
     text = unicodedata.normalize("NFKD", text.casefold())
+    text = re.sub(r"\b(?:jell[ -]?o|jellies)\b", "jelly", text)
     return set(re.findall(r"\w+", "".join(c for c in text if not unicodedata.combining(c))))
 
 
@@ -465,9 +466,17 @@ def cmd_scale(args):
     if args.item:
         source = {"recipe": {"name": args.name or "Batch", **_recipe(args)}}
     else:
-        if args.name or args.makes:
-            _fail("--name and --makes apply to a recipe supplied with --item")
+        if args.name:
+            _fail("--name applies to a recipe supplied with --item")
         source = {"formula": args.formula}
+        if args.makes:
+            source["yield_value"], source["yield_unit"] = args.makes
+    if args.bar:
+        source["bar"] = True
+    if args.prep:
+        source["prep"] = True
+    if args.replace:
+        source["replace"] = args.replace
     result = _call(f"{base}/api/hermes/scale", token, {**source, "request": request})
     result.pop("status", None)  # Also protect chats while older API builds drain.
     print(result["card"] if args.brief else json.dumps({"ok": True, **result}, indent=2))
@@ -584,6 +593,9 @@ def main():
     source.add_argument("--formula", help="Formula name or id")
     source.add_argument("--item", action="append", help="Ingredient|quantity|unit[|garnish], repeat per line")
     scale.add_argument("--name", help="Name of the supplied recipe")
+    scale.add_argument("--bar", action="store_true", help="Drink pours in US fluid ounces and ml, whole drinks when stock-limited")
+    scale.add_argument("--prep", action="store_true", help="Include linked house syrup recipes")
+    scale.add_argument("--replace", nargs=2, metavar=("FROM", "TO"), help="Same-measure substitution for this calculation")
     scale.add_argument("--brief", action="store_true", help="Print just the batch and quantities")
     scale.add_argument(
         "--mode",

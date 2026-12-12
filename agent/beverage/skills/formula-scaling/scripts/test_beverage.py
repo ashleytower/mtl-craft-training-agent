@@ -125,3 +125,11 @@ class TestSearch(unittest.TestCase):
             b.main()
             self.assertEqual(json.loads(out.getvalue())["name"],"Espresso Martini")
             api.assert_called_once_with("base/api/hermes/formulas?match=Espresso+Martinis", "token")
+
+    def test_saved_recipe_calculation_options(self):
+        _, api, _ = self.command("scale","--formula","Test","--makes","1","drink","--bar","--prep",
+            "--replace","Vodka","Tequila","--mode","target-yield","--value","25","--unit","drinks")
+        body = api.call_args.args[-1]
+        self.assertEqual(body["replace"],["Vodka","Tequila"])
+        self.assertEqual(body["yield_value"],"1")
+        self.assertTrue(body["prep"] and body["bar"])

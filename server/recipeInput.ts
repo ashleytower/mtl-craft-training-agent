@@ -99,15 +99,19 @@ function readSpec(input: unknown, inline: boolean): ParsedSpec {
 
   const method = typeof raw.method === "string" && raw.method.trim() ? raw.method.trim() : null;
   const spec: RecipeSpec = { name, product_category: category as RecipeSpec["product_category"], items, method };
-  if (raw.yield_value != null || raw.yield_unit != null) {
-    if (raw.yield_value == null || typeof raw.yield_unit !== "string" || !raw.yield_unit.trim()) {
-      return bad("Give the original yield and its unit together");
-    }
-    spec.yieldValue = measure(raw.yield_value, "Original yield", inline);
-    spec.yieldUnit = canonicalUnit(raw.yield_unit);
-    if (!/^[\p{L}][\p{L} -]{0,39}$/u.test(spec.yieldUnit)) return bad("Invalid yield unit");
-  }
+  Object.assign(spec, originalYield(raw, inline));
   return { spec, error: null };
+}
+
+export function originalYield(raw: Record<string, unknown>, inline = true) {
+  if (raw.yield_value == null && raw.yield_unit == null) return undefined;
+  if (raw.yield_value == null || typeof raw.yield_unit !== "string" || !raw.yield_unit.trim()) {
+    throw new Error("Give the original yield and its unit together");
+  }
+  const yieldValue = measure(raw.yield_value, "Original yield", inline);
+  const yieldUnit = canonicalUnit(raw.yield_unit);
+  if (!/^[\p{L}][\p{L} -]{0,39}$/u.test(yieldUnit)) throw new Error("Invalid yield unit");
+  return { yieldValue, yieldUnit };
 }
 
 export function displayMeasure(value: string, unit: string): string {

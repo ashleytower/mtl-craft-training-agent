@@ -28,6 +28,7 @@ import {
   type NormalizedFormula,
   type Rational,
 } from "./beverageScaling";
+import { splitLayer } from "./recipeNames";
 import { canonicalUnit } from "@shared/units";
 
 type Amount = { exact: string; measurable: string; truncated: boolean };
@@ -65,9 +66,12 @@ const PIECE_G = new Map<string, { g: bigint; said: string }>([
   ["nutmeg", { g: 10n, said: "1 nutmeg as 10 g" }],
 ]);
 
-/** "Sugar" or "Sugar (<layer>)". Never "Sugar syrup", "Sugar, invert", "Brown sugar". */
-const SUGAR_LINE = /^sugar(\s*\([^()]*\))?$/i;
-const WATER_LINE = /^water(\s*\([^()]*\))?$/i;
+// Some older recipes label sugar and water with just "(red)".
+function layerLine(c: FormulaComponent) {
+  const { name, layer } = splitLayer(c.ingredientName.toLowerCase());
+  const short = !layer && name.match(/^(sugar|water)\s*\(([^()]+)\)$/);
+  return short ? { name: short[1], layer: short[2] } : { name, layer };
+}
 const named = (c: FormulaComponent, name: string) => c.ingredientName.trim().toLowerCase() === name;
 const isGrams = (c: FormulaComponent) => canonicalUnit(c.unit) === "gr";
 const piece = (c: FormulaComponent) =>
@@ -116,7 +120,7 @@ function syrupShare(syrup: NormalizedFormula): { share: Rational; pieces: string
 }
 
 function pickSugarLine(jelly: NormalizedFormula, wanted?: string): FormulaComponent {
-  const sugars = jelly.components.filter(c => SUGAR_LINE.test(c.ingredientName.trim()));
+  const sugars = jelly.components.filter(c => layerLine(c).name === "sugar");
   if (wanted !== undefined) {
     const hit = sugars.find(c => named(c, wanted.trim().toLowerCase()));
     if (!hit) {
@@ -149,12 +153,12 @@ export function swapSugar(
   const { share, pieces } = syrupShare(syrup);
   const jellySugar = parseRational(line.quantity, line.ingredientName);
   const syrupG = divide(jellySugar, share);
-  // " (lime-vodka layer)" or "". Keeps the layer on the syrup line and finds that
-  // layer's water, so a layered recipe still reads as its layers.
-  const layer = line.ingredientName.trim().slice("sugar".length);
-  const sameLayerWater = (c: FormulaComponent) =>
-    WATER_LINE.test(c.ingredientName.trim()) &&
-    c.ingredientName.trim().slice("water".length).toLowerCase() === layer.toLowerCase();
+  const { layer } = layerLine(line);
+  const sameLayerWater = (c: FormulaComponent) => {
+    const water = layerLine(c);
+    return water.name === "water" && water.layer === layer;
+  };
+  const replacement = line.ingredientName.replace(/sugar(?=\s*(?:\(|$))/i, () => syrup.name);
 
   return {
     jelly: jelly.name,
@@ -167,7 +171,7 @@ export function swapSugar(
     jelly_water_lines: jelly.components.filter(sameLayerWater).map(asLine),
     lines: jelly.components.map(c =>
       c === line
-        ? { ingredient_name: syrup.name + layer, quantity: amount(syrupG).measurable, unit: "gr" }
+        ? { ingredient_name: replacement, quantity: amount(syrupG).measurable, unit: "gr" }
         : asLine(c)
     ),
     assumption: pieces.length ? `Counts ${pieces.join(" and ")}. ${ASSUMPTION}` : ASSUMPTION,

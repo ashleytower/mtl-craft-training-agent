@@ -138,3 +138,101 @@ it("sums only uniform drink measures and uses the actual serving yield", async (
   expect((await batch([...items,{ingredient_name:"Ice",quantity:4,unit:"unit"}])).body.card).not.toContain("total");
   expect((await batch([items[0],{...items[1],unit:"oz"}])).body.card).not.toContain("total");
 });
+
+it("rebuilds a changed bar order from the original and keeps the archived method separate", async () => {
+  const name = "Terry's Espresso Martini";
+  vi.mocked(listCrmRecipes).mockResolvedValue([{...martini, name, method:"Shake vodka.", ingredients:[
+    ...martini.ingredients,
+    { name:"Cointreau",unit:"oz",quantityPerDrink:0.5,type:"alcohol" },
+    { name:"Kahlua",unit:"oz",quantityPerDrink:0.5,type:"alcohol" },
+    { name:"Espresso",unit:"oz",quantityPerDrink:1,type:"others" },
+    { name:"Orange Peel",unit:"garnish",quantityPerDrink:1,type:"garnish" },
+  ]}]);
+  const order = {formula:"Terry’s Espresso Martinis",bar:true,replace:["Vodka","Tequila"],
+    request:{mode:"targetYield",targetYieldValue:25,unit:"drinks"}};
+  for (const n of [50,25]) {
+    const {body} = await read(undefined,{...order,request:{...order.request,targetYieldValue:n}});
+    expect(body.card).toContain("Tequila " + n*1.5 + " oz");
+    if(n===25) {
+      expect(body.card).toContain("≈2588 ml");
+      expect(body.card).toContain("3.5 oz per drink (≈104 ml)");
+      expect(body.card).toContain("Beans 75, Orange Peel 25");
+      expect(body.card).not.toMatch(/Vodka|Syrup/);
+      expect(body.method).toBeNull();
+    }
+  }
+  expect((await read(name)).body.card).toContain("Vodka");
+  expect((await read(undefined,{...order,replace:["Rum","Mezcal"]})).status).toBe(400);
+  expect((await read(undefined,{...order,yield_value:2,yield_unit:"drinks"})).status).toBe(400);
+});
+
+it("links a cocktail to the right house syrup and distinguishes inputs from a measured yield", async () => {
+  const syrup = {...saved,id:"s",name:"Jalapeno",product_category:"syrup_or_related_product",components:[
+    {line_number:1,ingredient_name:"Sugar",quantity:"20000",unit:"gr"},
+    {line_number:2,ingredient_name:"Water",quantity:"18000",unit:"ml"},
+    {line_number:3,ingredient_name:"Peppers",quantity:"5400",unit:"gr"}]};
+  const drink = {...saved,name:"Spicy",product_category:"cocktail",components:[
+    {line_number:1,ingredient_name:"Jalapeño Syrup",quantity:"0.5",unit:"oz"},
+    {line_number:2,ingredient_name:"Tequila",quantity:"1.5",unit:"oz"}]};
+  vi.mocked(listApprovedFormulas).mockResolvedValue([syrup,drink]);
+  const request = {mode:"limitingIngredient",ingredientName:"Jalapeno Syrup",availableQuantity:"370",unit:"ml"};
+  const order = {formula:"Spicy",bar:true,prep:true,yield_value:"1",yield_unit:"drink",request};
+  const {body} = await read(undefined, order);
+  expect(body.card).toContain("25 drinks");
+  expect(body.card).toContain("Sugar 100 g");
+  expect(body.card).toContain("Water 90 ml");
+  expect(body.card).toContain("Peppers 27 g");
+  expect(body.card).toMatch(/ratio/i);
+  expect((await read(undefined,{...order,bar:false})).status).toBe(400);
+  const target = {formula:"Jalapeño Syrup",yield_value:30,yield_unit:"L",
+    request:{mode:"targetYield",targetYieldValue:375,unit:"ml"}};
+  expect((await read(undefined,target)).body.card).toContain("Sugar 250 g");
+  expect((await read(undefined,{...target,bar:true})).status).toBe(400);
+  expect((await read(undefined,{...target,yield_value:0})).status).toBe(400);
+  expect((await read(undefined,{...target,yield_unit:null})).status).toBe(400);
+});
+
+it("recognizes Jello, groups both styles of layer and scales annotated sheet counts", async () => {
+  vi.mocked(listApprovedFormulas).mockResolvedValue([{...saved,components:[
+    {line_number:1,ingredient_name:"Lemon-Gin Layer — Sugar",quantity:"118",unit:"gr"},
+    {line_number:2,ingredient_name:"Lemon-Gin Layer — Water",quantity:"80",unit:"gr"},
+    {line_number:3,ingredient_name:"Silver gelatin (6 sheets) (ginger layer)",quantity:"14.1",unit:"gr"},
+    {line_number:4,ingredient_name:"Water (ginger layer)",quantity:"22",unit:"gr"}]}]);
+  const {body} = await read(undefined,{formula:"Espresso Martini Jello",request:{mode:"multiplier",multiplier:2}});
+  expect(body.card).toContain("Lemon-Gin Layer · 396 g");
+  expect(body.card).toContain("ginger layer · 72.2 g");
+  expect(body.card).toContain("Silver gelatin (12 sheets) 28.2 g");
+  expect(JSON.stringify(body)).not.toContain("6 sheets");
+});
+
+it("fills a missing drink yield only with a line-for-line per-drink match, preserving the saved version", async () => {
+  const original = {...saved, name:martini.name, product_category:"cocktail", components:[
+    {line_number:1,ingredient_name:"Vodka",quantity:"1.5",unit:"oz",component_role:"ingredient"},
+    {line_number:2,ingredient_name:"Beans",quantity:"3",unit:"garnish",component_role:"garnish"}]};
+  const order = {formula:"v1",bar:true,request:{mode:"targetYield",targetYieldValue:20,unit:"drinks"}};
+  vi.mocked(listApprovedFormulas).mockResolvedValue([original]);
+  expect((await read(undefined,order)).body.card).toContain("Vodka 30 oz");
+  expect(original.intended_yield_value).toBeNull();
+  vi.mocked(listApprovedFormulas).mockResolvedValue([{...original,components:original.components.map(c=>({...c,quantity:"30"}))}]);
+  expect((await read(undefined,order)).status).toBe(400);
+  vi.mocked(listApprovedFormulas).mockResolvedValue([original]);
+  vi.mocked(listCrmRecipes).mockResolvedValue([martini,{...martini,id:"another"}]);
+  expect((await read(undefined,order)).status).toBe(400);
+});
+
+it("keeps the measured oz and limits every component to complete drinks, even with a multi-drink base", async () => {
+  const recipe = {name:"Tea",yield_value:4,yield_unit:"drinks",items:[
+    {ingredient_name:"Tea",quantity:4,unit:"oz"},{ingredient_name:"Lemon",quantity:100,unit:"ml"},
+    {ingredient_name:"Zest",quantity:4,unit:"unit",role:"garnish"}]};
+  const request = { mode:"limitingIngredient", ingredientName:"Tea", availableQuantity:100, unit:"ml" };
+  const {body} = await read(undefined,{recipe,bar:true,request});
+  expect(body.card).toContain("3 drinks");
+  expect(body.card).toContain("Tea 3 oz");
+  expect(body.card).toContain("Lemon 75 ml");
+  expect(body.card).toContain("Garnish · Zest 3");
+  const under = await read(undefined,{recipe,bar:true,request:{...request,unit:"oz",availableQuantity:"0.75"}});
+  expect(under.body.card).toContain("0 drinks");
+  expect(under.body.card).toContain("Add 0.25 oz Tea for one drink");
+  expect(under.body.components).toHaveLength(0);
+  expect((await read(undefined,{recipe,bar:true,request:{...request,unit:"gr"}})).status).toBe(400);
+});

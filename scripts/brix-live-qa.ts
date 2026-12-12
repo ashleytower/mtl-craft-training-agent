@@ -367,6 +367,24 @@ async function formulaBoundaryChecks() {
     drinkBatch.status === 200 && !("status" in drinkBatch.body) &&
     typeof drinkBatch.body.card === "string" && !/not[ _-]+released/i.test(drinkBatch.body.card));
 
+  const order = async (options: Record<string, unknown>) => api("/api/hermes/scale", {
+    method: "POST", body: JSON.stringify(options),
+  });
+  const changed = await order({ formula: "Terry’s Espresso Martinis", bar: true,
+    replace: ["Vodka", "Tequila"], request: { mode: "targetYield", targetYieldValue: 25, unit: "drinks" } });
+  const changedCard = String(changed.body.card);
+  check("25 Terry’s with a temporary tequila swap, no classic syrup or stale vodka",
+    changed.status === 200 && changedCard.includes("Tequila 37.5 oz") && changedCard.includes("Cointreau 12.5 oz")
+    && changedCard.includes("87.5 oz") && changedCard.includes("Coffee Beans 75") && !/vodka|syrup/i.test(changedCard));
+  const prep = await order({ formula: "Spicy Margarita", bar: true, prep: true,
+    request: { mode: "limitingIngredient", ingredientName: "Jalapeño Syrup", availableQuantity: 370, unit: "ml" } });
+  check("stock-limited drink count includes the linked jalapeño input ratio",
+    prep.status === 200 && String(prep.body.card).includes("25 drinks") && String(prep.body.card).includes("Jalapenos 27 g"));
+  const jelly = await order({ formula: "Bee's Knees Jelly — 6-inch Round (Visible Layers)",
+    request: { mode: "multiplier", multiplier: 2 } });
+  check("double jelly keeps its layer weights separate", jelly.status === 200 &&
+    String(jelly.body.card).includes("Lemon-Gin Layer · 998 g") && String(jelly.body.card).includes("Lemon-Honey Layer · 400 g"));
+
   const jalapeno = approved.find(f => f.name === "Jalapeno");
   const jalapenoLines = (jalapeno?.components ?? []) as Array<{ ingredient_name: string }>;
   const jalapenoNames = jalapenoLines.map(c => c.ingredient_name.toLowerCase());

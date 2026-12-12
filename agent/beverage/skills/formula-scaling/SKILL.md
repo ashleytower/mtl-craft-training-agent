@@ -3,7 +3,7 @@ name: formula-scaling
 description: "Use for batching any supplied recipe, cooking, baking, saved recipes, CRM cocktails, new measured trials, layers, ingredient splits, comparisons, scaling per drink or per 100 g, technique, saving, revising and confirming Ashley’s recipes. Search by short recipe name with list --search."
 
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
   created_from_session: "2026-08-29 beverage intelligence rebuild"
   updated_from_session: "2026-08-31 Manus course corpus recovery and retrieval"
 ---
@@ -58,15 +58,36 @@ version IDs work for production batch records.
 
 Use `method --formula NAME` for preparation and components. `drafts --search`
 is intake metadata and can repeat saved names. Its flags never override list.
-For a saved recipe use `scale --formula ID --brief`. Use `--mode target-yield
---value 50 --unit drinks` with a planned yield. For a known single drink
-without a recorded yield use `--mode multiplier --value 50`. For a stated
-original yield missing from the record, scale its lines with `--item` and
-`--makes`. Never change a saved recipe just to calculate.
-Use `--mode input-grams --value 100` for a 100 g ingredient mix, including
-gelatin. This is the weight before cooking. For `--mode have`, repeated
-occurrences of the exact same ingredient are added before dividing.
-Metric weights and volumes convert within their own dimensions.
+Use the original id and quantities every time. Keep current-order swaps,
+service setup and garnish on a count change. On a recipe change, check the new
+formula first, including its syrup and garnish. Carry forward only changes
+Ashley actually specified that still apply. Keep one-off changes in this order.
+
+    scale --formula ID --brief --bar --mode target-yield --value 25 --unit drinks
+    scale --formula ID --brief --bar --replace "Vodka" "Tequila" --mode target-yield --value 25 --unit drinks
+    scale --formula ID --brief --bar --prep --mode have --ingredient "Jalapeno Syrup" --quantity 370 --unit ml
+    scale --formula ID --brief --makes 4 L --mode target-yield --value 375 --unit ml
+
+- Use `--bar` only for liquid cocktail pours. The card uses US fluid ounces,
+  approximate ml, undiluted total, per-drink pour and separate garnishes. Keep
+  the original measures. Round metric amounts for display only. With limited
+  stock, the card scales all lines to complete drinks. Below one, give the
+  shortfall for one. For several constraints check each and use the smallest.
+- `--replace FROM TO` replaces a unique line at equal measure for this calculation.
+  For prep, omit `--brief` to see the original method. Adapt its finishing steps. For several changes or new
+  measures, use the complete revised lines with `--item` including garnish.
+- `--makes` supplies a missing original yield for this calculation only. Check
+  the stored yield first. Use `--makes 1 drink` only for a known single serving.
+  For a multiplier use `--mode multiplier --value 2`. For total input weight
+  use `--mode input-grams --value 100`. Preserve all layers. A bare ingredient
+  in `--mode have` counts it across layers. A full line limits one layer.
+- For house syrup prep, `--prep` links named syrups to their recipes. Lead with
+  the finished amount to measure into the mix. Show the input ratio when useful.
+  For a known strained yield scale the syrup separately to that amount with
+  target-yield. Never promise a bottle volume from raw ingredient weights.
+  With no yield, give the usable ratio or scale from available fruit or sugar.
+  For an unmatched syrup check aliases, then offer a measured trial. Never
+  substitute another strength, dated test or pan size silently.
 
 For a new test, adaptation, per-layer split or comparison, use the saved
 lines and her requests. Create the measurements she asked for. Compute
@@ -171,19 +192,21 @@ how much of one of her syrups to use in a jelly instead of its sugar, run
 
     swap-sugar --jelly "Paloma Jelly Shot" --syrup "Peach Syrup (Solid Wiggles)"
 
-Both must be approved recipes (`list`). Writes nothing. Tell her, in this order:
+For saved recipes use the ids from `list`. For new formulas use the same trial math below. Writes nothing. Tell her, in this order:
 `syrup_g.measurable` g of the syrup in place of the sugar line; that the syrup
 also brings `added_besides_sugar_g.measurable` g of its water and fruit; and her
 water line from `jelly_water_lines` as it is. Whether to cut the water is her call: never
 suggest a new water amount. Say it is a starting amount to test (`assumption`).
 
-- A layered jelly with two Sugar lines comes back refused, listing them: ask which
-  layer (one question), then rerun with `--sugar-line "<that exact line>"`.
+- For layered jellies use `--sugar-line "<that exact line>"` once per requested
+  layer. If she wants the whole jelly, give all layers separately. Keep water
+  unchanged. For supplied recipes divide each sugar weight by the syrup's
+  sugar fraction (added sugar divided by total input weight).
 - Every ml line counts 1 ml as 1 g (her rule 2026-10-23: do not ask her about
   this). Counted eggs (50 g each) and nutmeg (10 g each) get a standard weight
   (her ask 2026-10-23); `assumption` says so, tell her. Any other counted line
-  ("12 unit" limes) or l/kg is refused by name.
-  Relay it; do not convert it yourself or pick another syrup.
+  needs a weight. Convert L to ml or kg to g directly if needed. Give the
+  known part and ask only for a genuinely missing weight.
 - If she makes it, `lines` is the trial recipe: pass it to `test` with the date
   she made it.
 
