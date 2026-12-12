@@ -63,7 +63,9 @@ const lemonDrop = {
 };
 
 beforeEach(() => {
-  listApprovedFormulas.mockReset().mockResolvedValue([]);
+  listApprovedFormulas.mockReset().mockImplementation(async () => approveFormulaVersion.mock.calls.length ? [{
+    id: "v1", formula_key: "lemon-drop-jelly-shot", components: createFormulaVersion.mock.calls[0][1].components,
+  }] : []);
   listCrmRecipes.mockReset().mockResolvedValue([]);
   createFormulaVersion.mockReset().mockResolvedValue({ id: "v1", version_number: 1 });
   approveFormulaVersion.mockReset().mockResolvedValue({});
@@ -78,9 +80,6 @@ beforeEach(() => {
 
 describe("POST /api/hermes/recipe/save", () => {
   it("saves and approves a recipe in one call, with no token to say back", async () => {
-    listApprovedFormulas
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ formula_key: "lemon-drop-jelly-shot", components: [{}, {}, {}] }]);
     const r = await harness().call("/api/hermes/recipe/save", lemonDrop);
 
     expect(r.status).toBe(200);
@@ -130,4 +129,24 @@ describe("POST /api/hermes/recipe/save", () => {
     const { table } = harness();
     expect([...table.keys()]).toEqual(["POST /api/hermes/recipe/save"]);
   });
+});
+
+it("reports an incomplete readback if the stored version lost the yield", async () => {
+  listApprovedFormulas.mockResolvedValueOnce([]).mockResolvedValueOnce([{
+    id: "v1", formula_key: "lemon-drop-jelly-shot", components: lemonDrop.items.map(i => ({...i, component_role: "ingredient"})),
+  }]);
+  const r = await harness().call("/api/hermes/recipe/save", {...lemonDrop, yield_value: 6, yield_unit: "shots"});
+  expect(r.status).toBe(502);
+  expect(r.body.error).toMatch(/read back/i);
+  expect(r.body.saved).toBeUndefined();
+});
+
+it("verifies small quantities returned as JSON numbers without a false failure", async () => {
+  listApprovedFormulas.mockResolvedValueOnce([]).mockResolvedValueOnce([{
+    id: "v1", formula_key: "lemon-drop-jelly-shot", intended_yield_value: 8, intended_yield_unit: "shot",
+    components: [{ingredient_name: "Salt", quantity: 1e-7, unit: "gr", component_role: "ingredient"}],
+  }]);
+  const r = await harness().call("/api/hermes/recipe/save", {...lemonDrop, yield_value: 8, yield_unit: "shots",
+    items: [{ingredient_name: "Salt", quantity: "0.0000001", unit: "gr"}]});
+  expect(r.status).toBe(200);
 });

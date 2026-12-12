@@ -72,10 +72,12 @@ type DraftLike = {
   name?: string | null;
   product_category?: string | null;
   original_recipe_json?: {
+    source?: string;
     ingredients?: Array<{
       ingredient_name?: string | null;
       quantity_normalized?: string | null;
       unit_name?: string | null;
+      component_role?: string;
     }> | null;
     ingredients_source_text_english?: string | null;
     ingredients_source_text_french?: string | null;
@@ -305,7 +307,7 @@ function parseStructured(
         (row.ingredient_name ?? "").trim(),
         quantity || null,
         unit || null,
-        "ingredient",
+        row.component_role === "garnish" ? "garnish" : "ingredient",
         catalog
       );
     });
@@ -489,7 +491,10 @@ export function resolveDraftIngredients(
     }
   }
 
-  const deduped = dedupe(items);
+  // Dictated lines are already structured and ordered. Two layers may
+  // deliberately use the same ingredient in the same quantity.
+  const deduped = source === "structured" && json?.source === "brix_dictated"
+    ? { items, dropped: 0 } : dedupe(items);
   const measurable = deduped.items.filter(i => i.role === "ingredient");
 
   const has = (item: ParsedIngredient, code: IngredientIssue["code"]) =>

@@ -47,16 +47,16 @@ describe("a dictated recipe must be measurable before it is anything", () => {
     expect(parseSpec(body({ items: [{ ingredient_name: "Salt", unit: "gr" }] })).error)
       .toMatch(/no quantity/);
     expect(parseSpec(body({ items: [{ ingredient_name: "Salt", quantity: "some", unit: "gr" }] })).error)
-      .toMatch(/not a number/);
+      .toMatch(/decimal number/);
     expect(parseSpec(body({ items: [{ ingredient_name: "Salt", quantity: "0", unit: "gr" }] })).error)
       .toMatch(/quantity of 0/);
   });
 
   it("refuses a unit the scaler cannot reason about", () => {
-    expect(parseSpec(body({ items: [{ ingredient_name: "Salt", quantity: "2", unit: "cups" }] })).error)
-      .toMatch(/not one of gr, ml, unit/);
+    expect(parseSpec(body({ items: [{ ingredient_name: "Salt", quantity: "2", unit: "nonsense" }] })).error)
+      .toMatch(/recognized unit/);
     expect(parseSpec(body({ items: [{ ingredient_name: "Salt", quantity: "2" }] })).error)
-      .toMatch(/not one of gr, ml, unit/);
+      .toMatch(/recognized unit/);
   });
 
   it("refuses a list longer than a recipe", () => {
@@ -185,4 +185,22 @@ it("preserves cocktail ounces and recognizes gram labels on saves and tests", ()
   const raw = body({product_category: "cocktail", items: [{ingredient_name: "Gin", quantity: "1.5", unit: "oz"}]});
   expect(parseSpec(raw).spec?.items[0].unit).toBe("oz");
   expect(parseSpec(body({items: [{ingredient_name: "Sugar", quantity: "10", unit: "g"}]})).spec?.items[0].unit).toBe("gr");
+});
+
+it("keeps a dictated recipe's yield, Unicode fractions and customary units", () => {
+  const input = { product_category: "recipe", yield_value: 8, yield_unit: "servings",
+    items: [{ingredient_name: "Flour", quantity: "1½", unit: "cups"}, {ingredient_name: "Salt", quantity: "3/4", unit: "tsp"}]};
+  const s = parseSpec(body(input)).spec!;
+  expect(s?.items.map(i => i.quantity)).toEqual(["1.5","0.75"]);
+  expect(draftFor(s,"test")).toMatchObject({intended_yield_value: "8", intended_yield_unit: "serving"});
+  expect(specFingerprint(s)).not.toBe(specFingerprint({...s, yieldValue: "9"}));
+  expect(parseSpec(body({yield_value: 2})).spec).toBeNull();
+  expect(parseSpec(body({yield_unit: "ml"})).spec).toBeNull();
+});
+
+it("keeps repeated measured lines and garnish when reopening a dictated draft", () => {
+  const sugar = {ingredient_name: "Sugar", quantity: "10", unit: "gr", role: "ingredient"} as const;
+  const input = spec({items: [sugar, sugar, {...sugar, role: "garnish"}]});
+  expect(resolveDraftIngredients(draftFor(input, "layers")).items.map(i=>i.role))
+    .toEqual(["ingredient", "ingredient", "garnish"]);
 });

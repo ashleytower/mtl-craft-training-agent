@@ -586,6 +586,24 @@ async function recordBuildUnderTest() {
   );
 }
 
+async function inlineBatchChecks() {
+  const recipe = { name: "Oat cups", yield_value: 8, yield_unit: "servings", items: [
+    { ingredient_name: "Oats", quantity: "1½", unit: "cups" },
+    { ingredient_name: "Milk", quantity: "1/3", unit: "cup" },
+    { ingredient_name: "Berries", quantity: 8, unit: "unit", role: "garnish" },
+  ] };
+  const batch = (unit: string) => api("/api/hermes/scale", {
+    method: "POST",
+    body: JSON.stringify({ recipe, request: { mode: "targetYield", targetYieldValue: 24, unit } }),
+  });
+  const result = await batch("servings");
+  check("calculates a supplied recipe without a saved version",
+    result.status === 200 && result.body.source === "inline" && result.body.formulaVersionId === null);
+  check("keeps the original yield, fractions and garnish in the short answer",
+    result.body.card === "Oat cups · 24 servings\nOats 4.5 cups\nMilk 1 cup\nGarnish · Berries 24");
+  check("never treats servings as litres", (await batch("l")).status === 400);
+}
+
 async function main() {
   if (!TOKEN) {
     console.error("HERMES_SERVICE_TOKEN is required (loaded from .env).");
@@ -597,6 +615,7 @@ async function main() {
   await retrievalChecks();
   await citationStabilityChecks();
   await formulaBoundaryChecks();
+  await inlineBatchChecks();
   await coverageChecks();
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

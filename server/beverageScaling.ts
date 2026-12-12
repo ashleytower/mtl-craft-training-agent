@@ -27,6 +27,7 @@ export type Quantity = string | number;
 export type FormulaComponent = {
   lineNumber: number;
   ingredientName: string;
+  role?: string;
   /** Decimal as stored in beverage.formula_components.quantity (numeric). */
   quantity: Quantity;
   unit: string;
@@ -43,7 +44,7 @@ export type NormalizedFormula = {
 export type ScaleRequest =
   | { mode: "multiplier"; multiplier: Quantity }
   | { mode: "inputGrams"; grams: Quantity }
-  | { mode: "targetYield"; targetYieldValue: Quantity }
+  | { mode: "targetYield"; targetYieldValue: Quantity; unit?: string }
   | {
       mode: "limitingIngredient";
       ingredientName: string;
@@ -52,6 +53,7 @@ export type ScaleRequest =
     };
 
 export type ScaledComponent = {
+  role?: string;
   lineNumber: number;
   ingredientName: string;
   unit: string;
@@ -67,7 +69,7 @@ export type ScaleResult = {
   name: string;
   status: "not_released";
   factor: { exact: string; decimal: string; decimalIsExact: boolean };
-  scaledYield: { value: string; unit: string | null; isExact: boolean } | null;
+  scaledYield: { value: string; unit: string | null; isExact: boolean; exact?: string } | null;
   components: ScaledComponent[];
 };
 
@@ -99,7 +101,21 @@ function reduce({ n, d }: Rational): Rational {
  * why the API casts numerics to text at the source.
  */
 export function parseRational(raw: Quantity | null | undefined, label: string): Rational {
-  const text = (typeof raw === "number" ? String(raw) : (raw ?? "")).trim();
+  if (typeof raw !== "number" && typeof raw !== "string") throw new Error(`${label} needs a quantity`);
+  if (String(raw).length > 80) throw new Error(`${label} is too long`);
+  // Keep the whole number separate before Unicode expands 1½ to 11⁄2.
+  const text = String(raw).trim().replace(/(\d)([¼½¾⅐-⅞])/gu, "$1 $2")
+    .normalize("NFKC").replace(/⁄/g, "/").replace(/^\./, "0.");
+  const mixed = text.match(/^(?:(\d+)\s+)?(\d+)\s*\/\s*(\d+)$/);
+  if (mixed) {
+    const d = BigInt(mixed[3]);
+    return reduce({ n: BigInt(mixed[1] ?? "0") * d + BigInt(mixed[2]), d });
+  }
+  if (typeof raw === "number" && Number.isFinite(raw) && text.includes("e")) {
+    const [mantissa, exponent] = text.split("e");
+    const scale = 10n ** BigInt(Math.abs(Number(exponent)));
+    return multiply(parseRational(mantissa, label), Number(exponent) < 0 ? {n: 1n, d: scale} : {n: scale, d: 1n});
+  }
   if (!/^-?\d+(\.\d+)?$/.test(text)) {
     throw new Error(`${label} must be a decimal number, received "${raw ?? ""}"`);
   }
@@ -171,37 +187,30 @@ export function toDecimal({ n, d }: Rational): { text: string; isExact: boolean 
  * A number someone can actually measure. The exact value stays alongside it —
  * "185/9 gr" is correct but nobody weighs that, and an agent asked to choose
  * between the two will sometimes choose the useless one. So the API decides.
- * Cut to 2 places, never rounded up. Shared by /scale and the sugar swap.
+ * Cut to 2 places, retaining four significant digits below 1. Never round up. Shared by /scale and the sugar swap.
  */
 export function measurable(value: string, isExact: boolean): string {
   const dot = value.indexOf(".");
   if (dot === -1) return value;
+  // Never lose the entire amount of a small dose.
+  if (/^-?0\./.test(value)) return value.replace(/(\.0*[1-9]\d{0,3}).*$/, "$1").replace(/\.?0+$/, "");
   const short = value.slice(0, dot + 3).replace(/\.?0+$/, "");
   return isExact && short === value ? value : `${short}`;
 }
 
-/**
- * Spellings of the same unit. This normalises LABELS only — it never converts a
- * magnitude, so "grams" and "gr" agree while "kg" and "gr" still do not.
- *
- * `oz` is deliberately absent: it is ambiguous between weight and fluid volume,
- * and quietly treating 16 oz of sugar as interchangeable with 16 fl oz of
- * anything is precisely the mistake this module exists to prevent.
- */
+// Only defined metric ratios cross unit labels. No weight/volume inference.
+const metric: Record<string, [string, bigint]> = {
+  mg: ["mass", 1n], gr: ["mass", 1000n], kg: ["mass", 1000000n],
+  ml: ["volume", 1n], cl: ["volume", 10n], dl: ["volume", 100n], l: ["volume", 1000n],
+};
 
-
-function findComponent(
-  formula: NormalizedFormula,
-  ingredientName: string
-): FormulaComponent {
-  const wanted = ingredientName.trim().toLowerCase();
-  const match = formula.components.find(
-    c => c.ingredientName.trim().toLowerCase() === wanted
-  );
-  if (!match) {
-    throw new Error(`"${ingredientName}" is not a component of ${formula.name}`);
+function inUnit(amount: Rational, from: string, to: string): Rational {
+  const a = canonicalUnit(from), b = canonicalUnit(to);
+  if (a === b && a) return amount;
+  if (!Object.hasOwn(metric, a) || !Object.hasOwn(metric, b) || metric[a][0] !== metric[b][0]) {
+    throw new Error(`Cannot compare ${from} with ${to}. This scaler does not convert units across dimensions.`);
   }
-  return match;
+  return multiply(amount, {n: metric[a][1], d: metric[b][1]});
 }
 
 function resolveFactor(formula: NormalizedFormula, request: ScaleRequest): Rational {
@@ -226,22 +235,20 @@ function resolveFactor(formula: NormalizedFormula, request: ScaleRequest): Ratio
       );
     }
     const planned = parseRational(formula.intendedYieldValue, "Planned yield");
-    const target = parseRational(request.targetYieldValue, "Target yield");
+    const given = parseRational(request.targetYieldValue, "Target yield");
+    const target = request.unit ? inUnit(given, request.unit, formula.intendedYieldUnit ?? "") : given;
     if (!isPositive(planned) || !isPositive(target)) {
       throw new Error("Planned yield and target yield must both be positive");
     }
     return divide(target, planned);
   }
 
-  const component = findComponent(formula, request.ingredientName);
-  if (canonicalUnit(component.unit) !== canonicalUnit(request.unit)) {
-    throw new Error(
-      `Available ${component.ingredientName} is in "${request.unit}" but the formula ` +
-        `specifies "${component.unit}". This scaler does not convert units — ` +
-        `restate the available quantity in "${component.unit}".`
-    );
-  }
-  const required = parseRational(component.quantity, `${component.ingredientName} quantity`);
+  if (request.mode !== "limitingIngredient") throw new Error("Unknown scaling mode");
+  const name = request.ingredientName.trim().toLowerCase();
+  const matches = formula.components.filter(c => c.ingredientName.trim().toLowerCase() === name);
+  if (!matches.length) throw new Error(`"${request.ingredientName}" is not a component of ${formula.name}`);
+  const required = sum(matches.map(c =>
+    inUnit(parseRational(c.quantity, c.ingredientName), c.unit, request.unit)));
   const available = parseRational(request.availableQuantity, "Available quantity");
   if (!isPositive(required) || !isPositive(available)) {
     throw new Error("Required and available quantities must both be positive");
@@ -265,13 +272,12 @@ export function scaleFormula(
     const components = formula.components.map(c => {
       const unit = canonicalUnit(c.unit);
       if (unit === "gr") return c;
-      if (unit !== "kg") {
+      if (unit !== "kg" && unit !== "mg") {
         throw new Error(`Need the weight of ${c.ingredientName} in grams to calculate total input mass`);
       }
-      const grams = multiply(parseRational(c.quantity, c.ingredientName), { n: 1000n, d: 1n });
+      const grams = inUnit(parseRational(c.quantity, c.ingredientName), c.unit, "gr");
       const decimal = toDecimal(grams);
-      if (!decimal.isExact) throw new Error("Too many decimal places in ingredient weight");
-      return { ...c, unit: "gr", quantity: decimal.text };
+      return { ...c, unit: "gr", quantity: decimal.isExact ? decimal.text : formatExact(grams) };
     });
     formula = { ...formula, components };
   }
@@ -291,6 +297,7 @@ export function scaleFormula(
     const decimal = toDecimal(scaled);
     const row: ScaledComponent = {
       lineNumber: component.lineNumber,
+      role: component.role,
       ingredientName: component.ingredientName,
       unit: component.unit,
       originalQuantity: component.quantity,
@@ -306,10 +313,15 @@ export function scaleFormula(
   let scaledYield: ScaleResult["scaledYield"] = null;
   if (formula.intendedYieldValue !== null) {
     const planned = parseRational(formula.intendedYieldValue, "Planned yield");
-    const decimal = toDecimal(multiply(planned, factor));
+    const outputUnit = request.mode === "targetYield" && request.unit ? request.unit : formula.intendedYieldUnit;
+    const yieldAmount = outputUnit && formula.intendedYieldUnit
+      ? inUnit(multiply(planned, factor), formula.intendedYieldUnit, outputUnit)
+      : multiply(planned, factor);
+    const decimal = toDecimal(yieldAmount);
     scaledYield = {
       value: decimal.text,
-      unit: formula.intendedYieldUnit,
+      unit: outputUnit,
+      ...(!decimal.isExact && { exact: formatExact(yieldAmount) }),
       isExact: decimal.isExact,
     };
   }

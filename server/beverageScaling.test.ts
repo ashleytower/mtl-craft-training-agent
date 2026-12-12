@@ -136,7 +136,7 @@ describe("scaleFormula — limiting ingredient", () => {
         mode: "limitingIngredient",
         ingredientName: "Jalapeno",
         availableQuantity: "3.7",
-        unit: "kg",
+        unit: "l",
       })
     ).toThrow(/unit/i);
   });
@@ -205,13 +205,13 @@ describe("scaleFormula — unit spelling vs unit dimension", () => {
     }
   });
 
-  it("still refuses a genuine dimension change", () => {
+  it("refuses volume instead of mass", () => {
     expect(() =>
       scaleFormula(JALAPENO, {
         mode: "limitingIngredient",
         ingredientName: "Jalapeno",
         availableQuantity: "3.7",
-        unit: "kg",
+        unit: "l",
       })
     ).toThrow(/does not convert units/i);
   });
@@ -289,4 +289,17 @@ it("normalizes by total ingredient weight even without a finished yield", () => 
   expect(grams.factor.exact).toBe("2/865");
   expect(grams.components[0]).toMatchObject({ unit: "gr", scaledQuantityExact: "8000/173" });
   expect(() => scaleFormula({ ...CORDIAL, components: [{ ...CORDIAL.components[0], unit: "ml" }] }, request)).toThrow(/mass|weight/);
+});
+
+it("uses total repeated ingredient quantities and respects metric dimensions", () => {
+  const f = {...CORDIAL, components: [
+    {lineNumber: 1, ingredientName: "Sugar", quantity: "0.2", unit: "kg"},
+    {lineNumber: 2, ingredientName: "Sugar", quantity: "50", unit: "g"},
+  ]};
+  const have = {mode: "limitingIngredient", ingredientName: "Sugar", availableQuantity: 500, unit: "gr"} as const;
+  expect(scaleFormula(f, have).factor.exact).toBe("2");
+  expect(scaleFormula(f, {mode:"targetYield", targetYieldValue:"500", unit:"ml"}).factor.exact).toBe("1/8");
+  expect(() => scaleFormula(f, {mode:"targetYield", targetYieldValue:"500", unit:"g"})).toThrow(/unit/i);
+  expect(scaleFormula(f, {mode:"multiplier", multiplier:"⅓"}).factor.exact).toBe("1/3");
+  expect(() => scaleFormula(f, {mode:"multiplier", multiplier:"1/0"})).toThrow();
 });

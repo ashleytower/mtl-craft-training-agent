@@ -85,7 +85,7 @@ def _config():
     return base, token
 
 
-CATEGORIES = ["syrup_or_related_product", "cocktail", "jelly"]
+CATEGORIES = ["syrup_or_related_product", "cocktail", "jelly", "recipe"]
 
 
 def _fail(message, payload=None):
@@ -230,6 +230,8 @@ def cmd_method(args):
         "ok": True,
         "name": formula.get("name"),
         "product_category": formula.get("product_category"),
+        "yield": formula.get("yield"),
+        "yield_unit": formula.get("yield_unit"),
         "method": formula.get("method"),
         "components": formula.get("components"),
         "source": formula.get("source"),
@@ -292,6 +294,13 @@ def cmd_propose(args):
     print(json.dumps({"ok": True, **result}, indent=2))
 
 
+def _recipe(args):
+    data = {"items": _items(args.item)}
+    if args.makes:
+        data["yield_value"], data["yield_unit"] = args.makes
+    return data
+
+
 def cmd_save(args):
     """Save the recipe she sent and approve it, in one step.
 
@@ -300,7 +309,7 @@ def cmd_save(args):
     the recorded measure, including oz for cocktails. The result's `saved` text is every line that went in: show it to her.
     """
     base, token = _config()
-    body = {"name": args.name, "items": _items(args.item)}
+    body = {"name": args.name, **_recipe(args)}
     # No category: the server files a recipe with a gelatin line as jelly, else syrup.
     if args.category:
         body["product_category"] = args.category
@@ -314,7 +323,7 @@ def _items(raw_items):
     items = []
     for raw in raw_items:
         parts = raw.split("|")
-        if len(parts) < 3:
+        if len(parts) not in (3, 4):
             _fail('each --item must be "Ingredient|quantity|unit"')
         items.append({
             "ingredient_name": parts[0].strip(),
@@ -330,7 +339,7 @@ def cmd_test(args):
     "<family> - test <YYYY-MM-DD>" and logged with what changed. --made-on is the
     date she made it, including today for a test in progress."""
     base, token = _config()
-    body = {"family": args.family, "made_on": args.made_on, "items": _items(args.item)}
+    body = {"family": args.family, "made_on": args.made_on, **_recipe(args)}
     for key in ("change", "method"):
         if getattr(args, key):
             body[key] = getattr(args, key)
@@ -415,6 +424,8 @@ def cmd_scale(args):
         if args.value is None:
             _fail("--value is required for --mode target-yield")
         request = {"mode": "targetYield", "targetYieldValue": str(args.value)}
+        if args.unit:
+            request["unit"] = args.unit
     else:
         missing = [
             name
@@ -434,12 +445,14 @@ def cmd_scale(args):
             "unit": args.unit,
         }
 
-    result = _call(
-        f"{base}/api/hermes/scale",
-        token,
-        {"formula": args.formula, "request": request},
-    )
-    print(json.dumps({"ok": True, **result}, indent=2))
+    if args.item:
+        source = {"recipe": {"name": args.name or "Batch", **_recipe(args)}}
+    else:
+        if args.name or args.makes:
+            _fail("--name and --makes apply to a recipe supplied with --item")
+        source = {"formula": args.formula}
+    result = _call(f"{base}/api/hermes/scale", token, {**source, "request": request})
+    print(result["card"] if args.brief else json.dumps({"ok": True, **result}, indent=2))
 
 
 def cmd_swap_sugar(args):
@@ -543,12 +556,16 @@ def main():
         "coverage", help="What the corpus holds, and which course lessons are missing"
     ).set_defaults(func=cmd_coverage)
 
-    scale = sub.add_parser("scale", help="Scale an approved formula")
+    scale = sub.add_parser("scale", help="Scale a saved or supplied recipe")
     method = sub.add_parser("method", help="How an approved formula is made")
     method.add_argument("--formula", required=True, help="Formula name or id")
     method.set_defaults(func=cmd_method)
 
-    scale.add_argument("--formula", required=True, help="Formula name or id")
+    source = scale.add_mutually_exclusive_group(required=True)
+    source.add_argument("--formula", help="Formula name or id")
+    source.add_argument("--item", action="append", help="Ingredient|quantity|unit[|garnish], repeat per line")
+    scale.add_argument("--name", help="Name of the supplied recipe")
+    scale.add_argument("--brief", action="store_true", help="Print just the batch and quantities")
     scale.add_argument(
         "--mode",
         required=True,
@@ -558,7 +575,7 @@ def main():
     scale.add_argument("--value", help="Multiplier or target yield")
     scale.add_argument("--ingredient", help="Limiting ingredient (--mode have)")
     scale.add_argument("--quantity", help="Quantity on hand (--mode have)")
-    scale.add_argument("--unit", help="Unit, must match the formula (--mode have)")
+    scale.add_argument("--unit", help="Unit on hand or target yield unit")
     scale.set_defaults(func=cmd_scale)
 
     propose = sub.add_parser(
@@ -600,6 +617,8 @@ def main():
         help='"Ingredient|quantity|unit" — keep the recorded unit. Repeat per line.')
     test.add_argument("--method", default=None, help="How it is made, in her words")
     test.set_defaults(func=cmd_test)
+    for command in (scale, save, test):
+        command.add_argument("--makes", nargs=2, metavar=("VALUE", "UNIT"), help="Original recipe yield")
 
     taste = sub.add_parser("taste", help="Record how a test tasted, in her words")
     taste.add_argument("--family", required=True)
