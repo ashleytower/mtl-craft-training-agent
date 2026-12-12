@@ -1,9 +1,9 @@
 ---
 name: formula-scaling
-description: "Use for batching any supplied recipe, cooking, baking, saved recipes, CRM cocktails, new measured trials, layers, ingredient splits, comparisons, scaling per drink or per 100 g, technique, saving, revising and confirming Ashley’s recipes. Search by short recipe name with list --search."
+description: "Use for production planning, event prep, shortages, recipe memory, ABV, acidity, sweetness, dilution, batching any supplied recipe, cooking, baking, saved recipes, CRM cocktails, new measured trials, layers, ingredient splits, comparisons, scaling per drink or per 100 g, technique, saving, revising and confirming Ashley’s recipes. Search by short recipe name with list --search."
 
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
   created_from_session: "2026-08-29 beverage intelligence rebuild"
   updated_from_session: "2026-08-31 Manus course corpus recovery and retrieval"
 ---
@@ -31,6 +31,58 @@ Give the usable answer now. Never send her away for recipe approval.
 
 Do not use this skill to update inventory or price a batch. Neither has a route
 here.
+
+## Production planning
+
+Run `python3 skills/beverage/formula-scaling/scripts/beverage.py` from the
+beverage profile with the subcommands below. Plans are read-only.
+
+    plan --dates 2026-12-12 2026-12-13 --brief
+    plan --batch "Friday|Espresso Martini|50|drinks" --batch "Saturday|Spicy Margarita|25|drinks" --on-hand "Tequila" 1 L --container-ml 1000
+    plan --batch "Bar|Terry's Espresso Martini|25|drinks|Vodka|Tequila" --batch "Kitchen|Paloma Jelly Shot|2|x"
+
+- Resolve relative dates in Toronto. Use the inclusive range of requested
+  booked days, up to 14 at a time. For a full Monday through Sunday,
+  `weeklyPrep` is the full-week CRM packing total with overrides and carry-over.
+  For work remaining start today and end Sunday. Show any `stockChecks`.
+  Never add it to ingredient needs. Retain all checks, unresolved items and
+  suggested splits. For mocktail-only events check the alcohol-free specs.
+- For stated quantities use one batch per event and recipe. Use x for whole
+  recipe multipliers, mix-g for grams of raw mix, or a recorded yield unit.
+  Guest count alone does not establish a menu split. Give a labelled working
+  split if no booking is available. For a missing yield use scale with the
+  supplied base first, then plan by the exact multiplier.
+- Start with combined syrup and ingredient totals. Separate garnishes. Use
+  `--brief` for large plans, omit it to see the individual batch cards.
+  `--container-ml` is usable capacity for our portion before dilution. `clientProvided`
+  stays on the recipe and is excluded from our stock needs. Never add it back.
+- Compare stock once per combined ingredient. `short` is a confirmed deficit.
+  `covered` is sufficient counted stock. `check` means count or verify the
+  pack size. With `--on-hand` give a complete available total for that one
+  ingredient in place of the sheet. No stock or shopping list changes.
+- For a schedule group by service date. First verify stock and prep house
+  components, then batch and label by event. Leave fresh finishes, fizz,
+  garnish and shaking for service. Use recipe-specific times where available.
+
+## Recipe memory and drink balance
+
+Use `recall --family "recipe name"` for history across conversations. Search
+returns recent notes for an exact dated family. Use the spelling in
+`trial_families`. Keep confirmed versions, trials and suggested edits distinct.
+For feedback on a real dated test use `taste`, then reread with `recall`.
+Keep a standing preference in Hermes memory only when specifically requested.
+Do not record a suggestion as something she made. Do not overwrite the original.
+
+    scale --bar --brief --formula "Espresso Martini" --mode target-yield --value 25 --unit drinks --dilution 20 --abv Vodka 40 --abv Kahlua 20 --abv Espresso 0 --abv "Simple Syrup" 0
+
+These strengths are examples. Use the actual bottle labels or explicitly
+label a proposed scenario. Dilution is water added as a percent of original
+volume. For a requested percent of final volume convert first. Give each liquid
+one value, including explicit zeroes. For sugar and acid use `--sugar NAME VALUE`
+or `--acid NAME VALUE` in grams per 100 ml. Report estimates in g/L. Never
+present that as measured Brix or pH. Use the substituted ingredient names.
+Missing values leave the usable measures intact. For a change in sweetness,
+compare two measured trials and keep the original recipe unchanged.
 
 ## Find and calculate
 

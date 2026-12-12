@@ -5,6 +5,10 @@ description: "MTL Craft inventory and shopping list: 'I need to buy sugar', 'wha
 
 # Inventory Operations
 
+For batch planning, ingredient shortages or booked service prep use the
+formula-scaling skill’s `plan` command. It checks this inventory reader once
+for the entire order. Planning never adds items to the shopping list.
+
 The inventory Sheet lists real items, but its older quantities are not trustworthy. Only a row marked `quantity_status: verified` has a usable on-hand count. Do not infer stock, shortages, or purchases from an unverified row, pickup list, formula, or chat history. A fresh count must come from Ashley or staff, not from the old Sheet value.
 
 Run `python3 skills/beverage/inventory-read/scripts/inventory.py` with one command:

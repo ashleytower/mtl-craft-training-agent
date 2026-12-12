@@ -385,6 +385,22 @@ async function formulaBoundaryChecks() {
   check("double jelly keeps its layer weights separate", jelly.status === 200 &&
     String(jelly.body.card).includes("Lemon-Gin Layer · 998 g") && String(jelly.body.card).includes("Lemon-Honey Layer · 400 g"));
 
+  const plan = await api("/api/hermes/plan", { method:"POST", body: JSON.stringify({
+    orders: [10,15].map(quantity => ({formula:"Spicy Margarita",quantity,unit:"drinks"})),
+    onHand:[["Jalapeño Syrup","370","ml"]],
+  })});
+  const needs = (plan.body.needs ?? []) as Array<Record<string,unknown>>;
+  check("combined order checks the syrup once and leaves unknown inventory open",
+    plan.status === 200 && needs.filter(n=>n.name==="Jalapeno Syrup").length===1 &&
+    needs.some(n=>n.name==="Jalapeno Syrup" && n.required==="12.5 oz" && n.status==="covered") &&
+    needs.some(n=>n.name==="Tequila" && n.status==="check"));
+  const balanced = await order({formula:"Espresso Martini",bar:true,dilution:20,
+    abv:[["Vodka",40],["Kahlua",20],["Espresso",0],["Simple Syrup",0]],
+    request:{mode:"multiplier",multiplier:10}});
+  check("example bottle strengths and added water use the same drink measures",
+    balanced.status===200 && String(balanced.body.card).includes("16.67% ABV") &&
+    String(balanced.body.card).includes("Add 7 oz water"));
+
   const jalapeno = approved.find(f => f.name === "Jalapeno");
   const jalapenoLines = (jalapeno?.components ?? []) as Array<{ ingredient_name: string }>;
   const jalapenoNames = jalapenoLines.map(c => c.ingredient_name.toLowerCase());

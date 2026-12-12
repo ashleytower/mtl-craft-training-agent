@@ -133,3 +133,45 @@ class TestSearch(unittest.TestCase):
         self.assertEqual(body["replace"],["Vodka","Tequila"])
         self.assertEqual(body["yield_value"],"1")
         self.assertTrue(body["prep"] and body["bar"])
+
+    def test_history_uses_real_family_and_links_the_dated_trial(self):
+        rows = [{"id":"v2","name":"Terry's Espresso Martini Jell-O - test 2026-11-04","product_category":"jelly"}]
+        history = {"family":"Terry's Espresso Martini Jell-O","tests":[
+            {"made_on":"2026-11-04","change":"less sugar","tastings":[{"notes":"still too sweet"}]}]}
+        with patch.object(b, "_config", return_value=("base","token")), \
+             patch.object(b, "_call", side_effect=[{"formulas":rows},history]) as api, \
+             patch("sys.argv",["beverage.py","recall","--family","Terry’s Espresso Martini Jello"]), \
+             patch("sys.stdout",new_callable=io.StringIO) as out:
+            b.main()
+            self.assertEqual(api.call_args.args[-1],{"family":history["family"]})
+            self.assertIn("still too sweet",out.getvalue())
+
+    def test_plan_is_read_only_and_survives_inventory_outage(self):
+        with patch.object(b,"_stock",side_effect=ValueError("offline")):
+            _,api,_ = self.command("plan","--batch","Friday|Drink|5|drinks","--on-hand","Gin","1","L")
+            path,_,body=api.call_args.args
+            self.assertTrue(path.endswith("/plan"))
+            self.assertEqual(body["orders"][0]["event"],"Friday")
+            self.assertEqual(body["onHand"],[["Gin","1","L"]])
+            self.assertIsNone(body["stock"])
+
+    def test_trial_discovery_retrieves_tastings_only_for_relevant_recipe(self):
+        rows = [{"id":"v2","name":"Berry - test 2026-11-04","product_category":"jelly"},
+                {"id":"v3","name":"Berry Syrup - test 2026-12-01","product_category":"syrup_or_related_product"}]
+        history = {"family":"Berry","tests":[{"made_on":"2026-11-04","tastings":[{"notes":"too sweet"}]}]}
+        with patch.object(b,"_config",return_value=("base","token")), \
+             patch.object(b,"_call",side_effect=[{"formulas":rows},history]) as api, \
+             patch.object(b,"_recipe_kind",return_value=None), \
+             patch("sys.argv",["beverage.py","list","--brief","--search","Berry"]), \
+             patch("sys.stdout",new_callable=io.StringIO) as out:
+            b.main()
+            self.assertEqual(api.call_count,2)
+            self.assertIn("too sweet",out.getvalue())
+            self.assertNotIn("too sour",out.getvalue())
+
+    def test_api_timeout_returns_a_clear_error(self):
+        with patch.object(b.urllib.request, "urlopen", side_effect=TimeoutError("timed out")), \
+             patch("sys.stdout",new_callable=io.StringIO) as out:
+            with self.assertRaises(SystemExit):
+                b._call("http://localhost/api/hermes/plan","token",{})
+            self.assertIn("timed out",json.loads(out.getvalue())["error"])

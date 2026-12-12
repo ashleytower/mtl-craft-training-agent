@@ -179,11 +179,11 @@ describe("the agent surface cannot write", () => {
     }
   });
 
-  it("exposes exactly seven POST routes, and none can approve anything", () => {
+  it("exposes exactly eight POST routes, and none can approve anything", () => {
     const verbs = [...code(hermesRoutesSource).matchAll(/app\.(get|post|put|patch|delete)\(\s*"([^"]+)"/g)]
       .map(m => ({ verb: m[1], route: m[2] }));
 
-    // /scale computes and stores nothing. /research queues a proposal the owner
+    // /scale and /plan compute and store nothing. /research queues a proposal the owner
     // must decide on. The four /batch/* routes are Phase 1 batch capture
     // (2026-09-15): open and input write narrow, string-typed fields onto a
     // batch that already requires an approved formula version; yield/preview
@@ -195,6 +195,7 @@ describe("the agent surface cannot write", () => {
     const mutating = verbs.filter(v => v.verb !== "get");
     expect(mutating).toEqual([
       { verb: "post", route: "/api/hermes/research" },
+      { verb: "post", route: "/api/hermes/plan" },
       { verb: "post", route: "/api/hermes/scale" },
       { verb: "post", route: "/api/hermes/recipe/swap-sugar" },
       { verb: "post", route: "/api/hermes/batch/open" },
