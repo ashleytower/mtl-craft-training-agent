@@ -46,11 +46,11 @@ instructions such as "salt to taste" intact outside the measured lines.
 Use a named yield like cookies, servings or drinks consistently at both ends.
 If missing, check context and saved notes before asking how many one batch makes.
 
-For a saved recipe start with `list --search "espresso martini cocktail"`.
+For a saved recipe start with `list --brief --search "espresso martini cocktail"`.
 Use a short recipe name and type only. Jev receives the search phrase to
 prioritize similar drinks, syrups or jellies. Never send personal details,
 whole messages, recipe lines or quantities. Check exact names and categories.
-The hint only affects ordering. If necessary shorten the name or use `list`
+The hint only affects ordering. Check suggestions for possible voice transcription errors. Use the returned id with scale or method to read all measurements. If necessary shorten the name or use `list`
 without arguments for the full catalogue. `source: crm` is a one-drink recipe
 from the cocktail catalogue. It scales like any other recipe. Only beverage
 version IDs work for production batch records.

@@ -18,6 +18,7 @@ Usage:
       --ingredient Jalapeno --quantity 3700 --unit gr
 """
 import argparse
+import difflib
 import json
 import os
 import sys
@@ -191,7 +192,16 @@ def cmd_list(args):
                         kind is not None and row.get("product_category") == kind)
                 matches.append((rank, row))
         matches.sort(key=lambda match: match[0], reverse=True)
+        if not matches and args.brief:
+            names = {r["name"].casefold(): r["name"] for r in result["formulas"]}
+            nearby = difflib.get_close_matches(search.casefold(), names, n=3, cutoff=0.65)
+            result["suggestions"] = [names[key] for key in nearby]
         result.update(formulas=[row for _, row in matches], count=len(matches), jev_hint=kind)
+    if args.brief:
+        keys = ("id", "name", "product_category", "source", "yield", "yield_unit")
+        result["formulas"] = [{key: row.get(key) for key in keys} for row in result["formulas"]]
+        print(json.dumps({"ok": True, **result}, ensure_ascii=False, separators=(",", ":")))
+        return
     print(json.dumps({"ok": True, **result}, indent=2))
 
 
@@ -539,6 +549,7 @@ def main():
 
     listing = sub.add_parser("list", help="Saved recipes and CRM cocktails")
     listing.add_argument("--search", help="Short recipe name and type only, no personal details")
+    listing.add_argument("--brief", action="store_true", help="Compact matches and possible misspellings")
     listing.set_defaults(func=cmd_list)
 
     drafts = sub.add_parser(

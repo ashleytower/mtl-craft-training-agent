@@ -273,6 +273,19 @@ check_mirror() {
   fi
 }
 check_mirror "SOUL.md" "SOUL.md"
+check_mirror "speech.py" "speech.py"
+check_mirror "skills/business-help/SKILL.md" "skills/beverage/business-help/SKILL.md"
+check_mirror "skills/business-help/scripts/business.py" "skills/beverage/business-help/scripts/business.py"
+if ! /opt/homebrew/bin/python3 - "$REPO_ROOT/agent/beverage/voice.yaml" "$PROFILE/config.yaml" <<'PYVOICE'
+import sys, yaml
+from pathlib import Path
+desired, actual = (yaml.safe_load(Path(p).read_text()) for p in sys.argv[1:])
+sys.exit(0 if all(actual.get(key) == value for key, value in desired.items()) else 1)
+PYVOICE
+then
+  fail "mirror" "Brix speech settings differ from agent/beverage/voice.yaml"
+  mirror_ok=0
+fi
 check_mirror "skills/formula-scaling/SKILL.md" "skills/beverage/formula-scaling/SKILL.md"
 check_mirror "skills/formula-scaling/scripts/beverage.py" "skills/beverage/formula-scaling/scripts/beverage.py"
 check_mirror "skills/solid-wiggles/SKILL.md" "skills/beverage/solid-wiggles/SKILL.md"

@@ -81,3 +81,17 @@ class TestSearch(unittest.TestCase):
              patch("sys.stdout", new_callable=io.StringIO) as out:
             b.main()
             self.assertEqual(out.getvalue(), "Cake · 3×\nFlour 450 g\n")
+
+    def test_speech_miss_returns_suggestions_not_an_automatic_choice(self):
+        data, api, _ = self.command("list", "--search", "expresso martiny", "--brief")
+        self.assertEqual(data["formulas"], [])
+        self.assertIn("Espresso Martini", data["suggestions"])
+        api.assert_called_once()
+
+    def test_brief_search_has_id_and_yield_but_no_full_recipe(self):
+        with patch.object(self,"rows",[dict(self.rows[1],id="v1",yield_unit="drink",components=[1],method="Shake")]):
+            data, _, _ = self.command("list", "--search", "espresso", "--brief")
+            self.assertEqual(data["formulas"][0]["id"], "v1")
+            self.assertEqual(data["formulas"][0]["yield_unit"], "drink")
+            self.assertNotIn("components", data["formulas"][0])
+            self.assertNotIn("method", data["formulas"][0])

@@ -60,3 +60,21 @@ Note the path shape differs: the live skill sits under `skills/beverage/`
 
 Telegram: https://t.me/Brix_recipe_bot — a bot cannot appear in a chat list
 until the user messages it first.
+
+## Voice and business help
+
+Brix uses Telegram voice notes. The Mac needs its Samantha and Amélie voices,
+Homebrew Python with PyYAML and BeautifulSoup, ffmpeg, ffprobe, Whisper and
+the multilingual model at `~/.cache/whisper/small.pt`. Use the existing profile
+and its access controls. Install `speech.py` at the profile root and merge
+only the three sections in `voice.yaml` into its private config. Mirror
+`skills/business-help/` under `skills/beverage/`. The Canadian Tax Agent is a
+read-only reference at `~/.claude/skills/canadian-tax-agent/`. Public CRA
+lookups send no question, receipt or dollar amount to the site.
+
+After reloading just this profile, check `scripts/brix-status.sh`, then run
+`python3 scripts/brix_voice_check.py` for synthetic speech recognition and
+both Telegram reply paths with delivery simulated. It sends nothing. Run
+`python3 scripts/brix_trace.py --hours 1` to inspect anonymous reply outcomes
+and tool types. The trace includes a five-minute overlap for late turns.
+Treat flags as leads. A generated answer does not prove handset delivery.
