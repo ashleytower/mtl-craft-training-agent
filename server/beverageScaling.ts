@@ -12,6 +12,7 @@
  * touches no stock, computes no cost, and never releases a batch.
  */
 
+import { recipeKey, splitLayer } from "./recipeNames";
 import { canonicalUnit } from "@shared/units";
 
 /** Digits kept when a decimal expansion does not terminate. */
@@ -64,7 +65,10 @@ export type ScaledComponent = {
   scaledQuantityExact?: string;
 };
 
+type Shortfall = { ingredient: string; missing: string; unit: string };
+
 export type ScaleResult = {
+  shortfall?: Shortfall;
   formulaVersionId: string;
   name: string;
   status: "not_released";
@@ -126,7 +130,7 @@ export function parseRational(raw: Quantity | null | undefined, label: string): 
   return reduce({ n, d });
 }
 
-function multiply(a: Rational, b: Rational): Rational {
+export function multiply(a: Rational, b: Rational): Rational {
   return reduce({ n: a.n * b.n, d: a.d * b.d });
 }
 
@@ -204,16 +208,20 @@ const metric: Record<string, [string, bigint]> = {
   ml: ["volume", 1n], cl: ["volume", 10n], dl: ["volume", 100n], l: ["volume", 1000n],
 };
 
-function inUnit(amount: Rational, from: string, to: string): Rational {
+// Explicit bar mode only. One US gallon is 231 cubic inches, 128 fl oz.
+const US_OZ_ML = { n: 295735295625n, d: 10000000000n };
+export function inUnit(amount: Rational, from: string, to: string, bar = false): Rational {
   const a = canonicalUnit(from), b = canonicalUnit(to);
   if (a === b && a) return amount;
+  if (bar && (a === "oz" || a === "fl oz")) return inUnit(multiply(amount, US_OZ_ML), "ml", b, true);
+  if (bar && (b === "oz" || b === "fl oz")) return divide(inUnit(amount, a, "ml"), US_OZ_ML);
   if (!Object.hasOwn(metric, a) || !Object.hasOwn(metric, b) || metric[a][0] !== metric[b][0]) {
     throw new Error(`Cannot compare ${from} with ${to}. This scaler does not convert units across dimensions.`);
   }
   return multiply(amount, {n: metric[a][1], d: metric[b][1]});
 }
 
-function resolveFactor(formula: NormalizedFormula, request: ScaleRequest): Rational {
+function resolveFactor(formula: NormalizedFormula, request: ScaleRequest, bar: boolean): Rational | Shortfall {
   if (request.mode === "multiplier") {
     const factor = parseRational(request.multiplier, "Multiplier");
     if (!isPositive(factor)) {
@@ -244,22 +252,36 @@ function resolveFactor(formula: NormalizedFormula, request: ScaleRequest): Ratio
   }
 
   if (request.mode !== "limitingIngredient") throw new Error("Unknown scaling mode");
-  const name = request.ingredientName.trim().toLowerCase();
-  const matches = formula.components.filter(c => c.ingredientName.trim().toLowerCase() === name);
+  const name = recipeKey(request.ingredientName);
+  const matches = formula.components.filter(c => recipeKey(c.ingredientName) === name ||
+    recipeKey(splitLayer(c.ingredientName).name) === name);
   if (!matches.length) throw new Error(`"${request.ingredientName}" is not a component of ${formula.name}`);
   const required = sum(matches.map(c =>
-    inUnit(parseRational(c.quantity, c.ingredientName), c.unit, request.unit)));
+    inUnit(parseRational(c.quantity, c.ingredientName), c.unit, request.unit, bar)));
   const available = parseRational(request.availableQuantity, "Available quantity");
-  if (!isPositive(required) || !isPositive(available)) {
+  if (!isPositive(required) || (!isPositive(available) && !(bar && available.n === 0n))) {
     throw new Error("Required and available quantities must both be positive");
   }
-  return divide(available, required);
+  const factor = divide(available, required);
+  if (!bar) return factor;
+  // Limit all lines, garnish included, to the number of complete drinks.
+  const base = parseRational(formula.intendedYieldValue, "Drinks");
+  const count = multiply(factor, base);
+  if (count.n < count.d) {
+    const missing = subtract(divide(required, base), available);
+    return { ingredient: request.ingredientName, missing: formatExact(missing), unit: request.unit };
+  }
+  return divide({n: count.n / count.d, d: 1n}, base);
 }
 
 export function scaleFormula(
   formula: NormalizedFormula,
-  request: ScaleRequest
+  request: ScaleRequest,
+  bar = false,
 ): ScaleResult {
+  if (bar && canonicalUnit(formula.intendedYieldUnit ?? "") !== "drink") {
+    throw new Error("Bar measures need an original yield in drinks.");
+  }
   if (formula.components.length === 0) {
     throw new Error(
       `${formula.name} has no normalized component rows, so there is nothing to scale`
@@ -282,7 +304,14 @@ export function scaleFormula(
     formula = { ...formula, components };
   }
 
-  const factor = resolveFactor(formula, request);
+  const factor = resolveFactor(formula, request, bar);
+  if ("missing" in factor) {
+    return {
+      formulaVersionId: formula.formulaVersionId, name: formula.name, status: "not_released",
+      factor: { exact: "0", decimal: "0", decimalIsExact: true },
+      scaledYield: { value: "0", unit: "drink", isExact: true }, components: [], shortfall: factor,
+    };
+  }
   if (!isPositive(factor)) {
     throw new Error("Scaling factor must be positive");
   }

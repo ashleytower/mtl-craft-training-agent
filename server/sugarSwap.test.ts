@@ -228,3 +228,15 @@ describe("swapSugar", () => {
     expect(swapSugar(CANVAS, SIMPLE).assumption).toMatch(/fruit.*own sugar.*cooked off/i);
   });
 });
+
+it("finds sugar and plain water in the requested prefix layer only", () => {
+  const jelly = formula("Layers", [
+    ["Lemon-Gin Layer — Sugar","118","gr"],["Lemon-Gin Layer — Water","80","gr"],
+    ["Lemon-Gin Layer — Tonic Water","20","gr"],["Honey Layer — Sugar","50","gr"],
+    ["Honey Layer — Water","22","gr"],
+  ]);
+  expect(() => swapSugar(jelly,SIMPLE)).toThrow(/2 Sugar/);
+  const swap = swapSugar(jelly,SIMPLE,"Lemon-Gin Layer — Sugar");
+  expect(swap.lines[0]).toEqual({ingredient_name:"Lemon-Gin Layer — Simple Syrup",quantity:"236",unit:"gr"});
+  expect(swap.jelly_water_lines.map(l => l.quantity)).toEqual(["80"]);
+});
