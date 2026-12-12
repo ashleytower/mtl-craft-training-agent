@@ -236,3 +236,99 @@ it("keeps the measured oz and limits every component to complete drinks, even wi
   expect(under.body.components).toHaveLength(0);
   expect((await read(undefined,{recipe,bar:true,request:{...request,unit:"gr"}})).status).toBe(400);
 });
+
+async function plan(payload: unknown) {
+  let status = 200, body: any;
+  await handlers.get("/api/hermes/plan")!({body:payload,headers:{}},
+    {status(n:number){status=n;return this;}, json(data:unknown){body=data;}});
+  return { status, body };
+}
+
+it("pools the same ingredient across events once, including substitutions and verified packs", async () => {
+  const drink = {...martini,id:"spicy",name:"Spicy",ingredients:[
+    {name:"Tequila",quantityPerDrink:1.5,unit:"oz",type:"alcohol"},
+    {name:"Jalapeño Syrup",quantityPerDrink:0.5,unit:"oz",type:"syrup"}]};
+  vi.mocked(listCrmRecipes).mockResolvedValue([drink,martini]);
+  const orders = [
+    {event:"Friday", formula:"Espresso Martini",quantity:10,unit:"drinks",replace:["Vodka","Tequila"]},
+    {event:"Saturday",formula:"Spicy",quantity:20,unit:"drinks"},
+    {event:"Saturday",formula:saved.name,quantity:2,unit:"x"}];
+  const stock = [
+    {category:"syrups",item_name:"Jalapeno",size:"4oz",quantity_status:"verified",quantity:2},
+    {category:"syrups",item_name:"Jalapeno",size:"8oz",quantity_status:"verified",quantity:0},
+    {category:"ingredients",item_name:"Sugar",unit:"units",quantity_status:"unverified",quantity:999}];
+  const payload = {orders,stock,onHand:[["Tequila","1","L"]],containerMl:500};
+  const {status,body} = await plan(payload);
+  expect(status).toBe(200);
+  expect(body.batches.map((b:any)=>b.event)).toEqual(["Friday","Saturday","Saturday"]);
+  expect(body.batches[1].containers).toBe("3");
+  expect(body.needs).toEqual(expect.arrayContaining([
+    expect.objectContaining({name:"Tequila",required:"45 oz",status:"short",short:"≈331 ml"}),
+    expect.objectContaining({name:"Jalapeño Syrup",required:"10 oz",status:"short",short:"2 oz"}),
+    expect.objectContaining({name:"Sugar",required:"84 g",status:"check"}),
+    expect.objectContaining({name:"Beans",required:"30",garnish:true}),
+  ]));
+  expect(body.needs).toHaveLength(4);
+  const mixed = await plan({...payload,stock:[...stock,{category:"syrups",item_name:"Jalapeno",size:"bag",quantity_status:"unverified"}]});
+  expect(mixed.body.needs.find((n:any)=>n.name==="Jalapeño Syrup").status).toBe("check");
+  const covered = await plan({...payload,onHand:[["Jalapeno Syrup","300","ml"]]});
+  expect(covered.body.needs.find((n:any)=>n.name==="Jalapeño Syrup").status).toBe("covered");
+  expect((await plan({...payload,onHand:[["Tequila","1","L"],["Tequila","1","oz"]]})).status).toBe(400);
+});
+
+it("does not invent yields or drop missing items from a partial plan", async () => {
+  const {body} = await plan({orders:[{formula:"Espresso Martini",quantity:10,unit:"drink"},
+    {formula:saved.name,quantity:50,unit:"shots"},{formula:"Unlisted",quantity:1,unit:"x"}]});
+  expect(body.batches).toHaveLength(1);
+  expect(body.unresolved).toHaveLength(2);
+  expect(body.needs[0].status).toBe("check");
+  expect((await plan({orders:[]})).status).toBe(400);
+});
+
+it("computes dilution and estimated strength from the final mix only, requiring every percentage",async()=>{
+  const recipe = {name:"Sour",yield_value:1,yield_unit:"drink",items:[
+    {ingredient_name:"Gin",quantity:60,unit:"ml"},{ingredient_name:"Mix",quantity:40,unit:"ml"},
+    {ingredient_name:"Mint",quantity:1,unit:"unit",role:"garnish"}]};
+  const p = {recipe,bar:true,request:{mode:"multiplier",multiplier:10},replace:["Gin","Rum"],
+    dilution:25,abv:[["Rum",40],["Mix",0]],sugar:[["Rum",0],["Mix",15]],acid:[["Rum",0],["Mix",2]]};
+  const {body}=await read(undefined,p);
+  expect(body.card).toContain("Add 250 ml water");
+  expect(body.card).toContain("1250 ml");
+  expect(body.card).toContain("125 ml per drink");
+  expect(body.card).toContain("19.2% ABV");
+  expect(body.card).toContain("48 g/L sugar");
+  expect(body.card).toContain("6.4 g/L acid");
+  const missing=await read(undefined,{...p,abv:[["Rum",40]]});
+  expect(missing.body.card).toContain("Missing ABV for Mix");
+  expect(missing.body.card).not.toContain("19.2%");
+  for(const overrides of [{abv:[["Rum",101]]},{abv:[["Gin",40]]},{dilution:-2},{bar:false}]){
+    expect((await read(undefined,{...p,...overrides})).status).toBe(400);
+  }
+});
+
+it("keeps client-supplied spirits out of the pooled stock check without losing the pour",async()=>{
+  const order={event:"Saturday",formula:"Espresso Martini",quantity:10,unit:"drinks"};
+  const {body}=await plan({orders:[{...order,clientProvided:["Vodka"]},order]});
+  expect(body.batches[0].card).toContain("Vodka 15 oz");
+  expect(body.needs.find((n:any)=>n.name==="Vodka").required).toBe("15 oz");
+  expect(body.batches[0].clientProvided).toEqual(["Vodka"]);
+});
+
+it("counts only the liquid we supply for prep containers and never treats syrup as the raw fruit", async () => {
+  vi.mocked(listCrmRecipes).mockResolvedValue([{...martini,ingredients:[...martini.ingredients,
+    {name:"Cranberry",unit:"oz",quantityPerDrink:0.5,type:"juice"}]}]);
+  const order={formula:"Espresso Martini",quantity:10,unit:"drinks",clientProvided:["Vodka"]};
+  const stock=[{item_name:"Cranberry",category:"syrups",quantity_status:"verified",size:"8oz",quantity:4}];
+  const {body}=await plan({orders:[order],stock,containerMl:300});
+  expect(body.batches[0].containers).toBe("1");
+  expect(body.needs.find((n:any)=>n.name==="Cranberry").status).toBe("check");
+});
+
+it("reports unlinked on-hand amounts without losing the other orders",async()=>{
+  const {status,body}=await plan({orders:[{formula:"Unknown",quantity:15,unit:"drinks"},
+    {formula:"Espresso Martini",quantity:5,unit:"drinks"}],onHand:[["Cherries",100,"g"]]});
+  expect(status).toBe(200);
+  expect(body.batches).toHaveLength(1);
+  expect(body.unresolved).toHaveLength(1);
+  expect(body.stockChecks.join(" ")).toContain("Cherries");
+});

@@ -18,15 +18,15 @@ function batchAmount(value: string, fraction?: string, unit?: string): string {
   return /^0(?:\.0+)?$/.test(short) ? fraction : "≈" + short;
 }
 
-const isGarnish = (c: ScaleResult["components"][number]) =>
+export const isGarnish = (c: ScaleResult["components"][number]) =>
   c.role === "garnish" || c.unit === "garnish";
 
-function show(amount: Rational, unit: string) {
+export function show(amount: Rational, unit: string) {
   const d = toDecimal(amount);
   return displayMeasure(batchAmount(d.text, d.isExact ? undefined : formatExact(amount), unit), unit);
 }
 
-const exact = (c: ScaledComponent) => parseRational(c.scaledQuantityExact ?? c.scaledQuantity, "Measure");
+export const exact = (c: ScaledComponent) => parseRational(c.scaledQuantityExact ?? c.scaledQuantity, "Measure");
 const ounce = (unit: string) => ["oz","fl oz"].includes(canonicalUnit(unit));
 
 function metricNote(amount: Rational, unit: string, bar: boolean) {
@@ -36,11 +36,11 @@ function metricNote(amount: Rational, unit: string, bar: boolean) {
   return " (≈" + (rounded || measurable(toDecimal(ml).text, false)) + " ml)";
 }
 
-function drinkSummary(result: ScaleResult, bar: boolean): string | null {
+export function drinkMix(result: ScaleResult, bar: boolean) {
   const output = result.scaledYield;
   if (!output?.unit || canonicalUnit(output.unit) !== "drink") return null;
   const mix = result.components.filter(c => !isGarnish(c));
-  if (mix.length < 2) return null;
+  if (!mix.length) return null;
   const unit = canonicalUnit(mix[0].unit);
   const volumes = ["oz", "fl oz", "ml", "cl", "dl", "l"];
   if (!volumes.includes(unit) || mix.some(c => bar ? !volumes.includes(canonicalUnit(c.unit))
@@ -48,8 +48,15 @@ function drinkSummary(result: ScaleResult, bar: boolean): string | null {
   const servings = output.exact ?? output.value;
   if (servings.length > 80 || mix.some(c => (c.scaledQuantityExact ?? c.scaledQuantity).length > 80)) return null;
   const count = parseRational(servings, "Drinks");
-  if (count.n <= count.d) return null;
+  if (count.n <= 0n) return null;
   const total = sum(mix.map(c => inUnit(exact(c), c.unit, unit, bar)));
+  return { mix, count, unit, total };
+}
+
+function drinkSummary(result: ScaleResult, bar: boolean): string | null {
+  const info = drinkMix(result, bar);
+  if (!info || info.mix.length < 2 || info.count.n <= info.count.d) return null;
+  const { total, unit, count } = info;
   const label = bar ? " before dilution" : " total";
   const pour = divide(total, count);
   return show(total, unit) + metricNote(total, unit, bar) + label + " · " +

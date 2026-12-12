@@ -14,6 +14,7 @@
 import type { Express, Request, Response } from "express";
 import { hermesIdentityFromRequest } from "./_core/hermesService";
 import * as beverage from "./beverageClient";
+import { productionPlan, balance, replaceLine } from "./productionPlan";
 import { originalYield, parseSpec } from "./recipeInput";
 import { measurable, scaleFormula, type NormalizedFormula, type ScaleRequest, type ScaleResult } from "./beverageScaling";
 import { recipeKey, splitLayer } from "./recipeNames";
@@ -587,6 +588,23 @@ export function registerHermesRoutes(app: Express) {
     }
   });
 
+  // One catalogue snapshot for all events. Plans never open a batch or write inventory.
+  app.post("/api/hermes/plan", async (req: Request, res: Response) => {
+    const identity = hermesIdentityFromRequest(req);
+    if (!identity) return res.status(401).json({ error: "hermes service token required" });
+    try {
+      const { formulas, warning } = await recipeCatalogue(identity);
+      const plan = productionPlan(req.body, name => {
+        const found = findApproved(formulas, name);
+        if ("status" in found) throw new Error(String(found.body.error));
+        return toNormalized(found.formula);
+      });
+      res.json({ ...plan, warning });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : "Check the order." });
+    }
+  });
+
   app.post("/api/hermes/scale", async (req: Request, res: Response) => {
     const identity = hermesIdentityFromRequest(req);
     if (!identity) {
@@ -667,20 +685,13 @@ export function registerHermesRoutes(app: Express) {
           input.intendedYieldUnit = base.yieldUnit;
         }
       }
-      if (replace != null) {
-        if (!Array.isArray(replace) || replace.length !== 2 ||
-            !replace.every(s => typeof s === "string" && s.trim() && s.length <= 120 && !/[\r\n]/.test(s))) {
-          throw new Error("Give one original ingredient and its replacement.");
-        }
-        const matches = input.components.filter(c => recipeKey(c.ingredientName) === recipeKey(replace[0]));
-        if (matches.length !== 1) throw new Error("Choose one exact ingredient line for the swap.");
-        matches[0].ingredientName = replace[1].trim();
-      }
+      replaceLine(input, replace);
       if (prep && recipe != null) library = await beverage.listApprovedFormulas(identity) as ApprovedFormula[];
       const result = scaleFormula(input, scaleRequest, bar);
       for (const c of result.components) c.ingredientName = scaledLabel(c.ingredientName, result.factor.exact);
       const card = batchCard(result, scaleRequest, bar);
       const notes = prep ? syrupPrep(library, result) : [];
+      notes.push(...balance(result, bar, req.body));
       // A kitchen calculation has no production lifecycle. Keep the release
       // status on the internal plan, out of both text and voice answers.
       res.json({

@@ -98,7 +98,7 @@ def _fail(message, payload=None):
     sys.exit(1)
 
 
-def _call(path, token, body=None):
+def _call(path, token, body=None, *, optional=False):
     url = f"{path}"
     data = None
     headers = {"x-hermes-service-token": token}
@@ -113,6 +113,8 @@ def _call(path, token, body=None):
             try:
                 return json.loads(raw)
             except json.JSONDecodeError:
+                if optional:
+                    return None
                 # The dev server is Vite with an SPA catch-all: any path it does
                 # not recognise still returns 200 with `<!doctype html>`, not a
                 # 404 — so an unrecognised route lands here, not in the
@@ -128,16 +130,20 @@ def _call(path, token, body=None):
                     raw[:200],
                 )
     except urllib.error.HTTPError as exc:
+        if optional:
+            return None
         detail = exc.read().decode("utf-8", errors="replace")
         try:
             detail = json.loads(detail)
         except json.JSONDecodeError:
             pass
         _fail(f"beverage API returned HTTP {exc.code}", detail)
-    except urllib.error.URLError as exc:
+    except (urllib.error.URLError, TimeoutError) as exc:
+        if optional:
+            return None
         _fail(
             "beverage API is unreachable. Say so rather than reconstructing a "
-            f"formula from memory. ({exc.reason})"
+            f"formula from memory. ({getattr(exc, 'reason', exc)})"
         )
 
 
@@ -206,6 +212,21 @@ def cmd_list(args):
             nearby = difflib.get_close_matches(search.casefold(), names, n=3, cutoff=0.65)
             result["suggestions"] = [names[key] for key in nearby]
         result.update(formulas=[row for _, row in matches], count=len(matches), jev_hint=kind)
+        families = sorted({_family(row["name"]) for _, row in matches
+                           if _family(row["name"]) != row["name"]})
+        if families:
+            result["trial_families"] = families
+            relevant = [f for f in families if _family_key(f) == _family_key(search)]
+            if len(relevant) == 1:
+                history = _call(f"{base}/api/hermes/recipe/tests", token,
+                                {"family": relevant[0]}, optional=True)
+                if history is None:
+                    result["history_warning"] = "Trial notes unavailable. Retry recall."
+                else:
+                    result["recent_trials"] = [
+                        {"date": t.get("made_on"), "change": t.get("change"),
+                         "confirmed": t.get("is_confirmed"), "tastings": t.get("tastings", [])[-2:]}
+                        for t in history.get("tests", [])[-3:]]
     if args.brief:
         keys = ("id", "name", "product_category", "source", "yield", "yield_unit")
         result["formulas"] = [{key: row.get(key) for key in keys} for row in result["formulas"]]
@@ -357,7 +378,8 @@ def cmd_test(args):
     "<family> - test <YYYY-MM-DD>" and logged with what changed. --made-on is the
     date she made it, including today for a test in progress."""
     base, token = _config()
-    body = {"family": args.family, "made_on": args.made_on, **_recipe(args)}
+    family = _canonical_family(base, token, args.family)
+    body = {"family": family, "made_on": args.made_on, **_recipe(args)}
     for key in ("change", "method"):
         if getattr(args, key):
             body[key] = getattr(args, key)
@@ -370,6 +392,7 @@ def cmd_test(args):
 def cmd_taste(args):
     """How a test tasted, in her exact words. Pass them as she said them."""
     base, token = _config()
+    args.family = _canonical_family(base, token, args.family)
     result = _call(f"{base}/api/hermes/recipe/taste", token,
                    {"family": args.family, "made_on": args.made_on, "notes": args.notes})
     print(json.dumps({"ok": True, **result}, indent=2))
@@ -379,7 +402,8 @@ def cmd_tests(args):
     """Every test of a recipe, oldest first: date, what changed, lines, tastings,
     and which one is the confirmed recipe."""
     base, token = _config()
-    result = _call(f"{base}/api/hermes/recipe/tests", token, {"family": args.family})
+    family = _canonical_family(base, token, args.family)
+    result = _call(f"{base}/api/hermes/recipe/tests", token, {"family": family})
     print(json.dumps({"ok": True, **result}, indent=2))
 
 
@@ -387,6 +411,7 @@ def cmd_confirm(args):
     """She said this test is the confirmed recipe: its exact lines become
     "<family>". The previous confirmed version is retired; every test stays."""
     base, token = _config()
+    args.family = _canonical_family(base, token, args.family)
     result = _call(f"{base}/api/hermes/recipe/confirm", token,
                    {"family": args.family, "made_on": args.made_on})
     print(json.dumps({"ok": True, **result}, indent=2))
@@ -425,6 +450,98 @@ def cmd_decide(args):
         },
     )
     print(json.dumps({"ok": True, **result}, indent=2))
+
+
+def _family(name):
+    return re.sub(r" - test \d{4}-\d{2}-\d{2}$", "", name.strip(), flags=re.I)
+
+
+def _family_key(name):
+    text = unicodedata.normalize("NFD", _family(name).casefold().replace("’", "'"))
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return re.sub(r"\bjell[ -]?o\b", "jello", " ".join(text.split()))
+
+
+def _canonical_family(base, token, name):
+    # Resolve to the spelling used for the real trial. Never conflate Test 1,
+    # a different pan size or the cocktail with a dated Jell-O test.
+    catalogue = _catalogue(base, token, name)
+    choices = {_family(row["name"]) for row in catalogue["formulas"]
+               if _family_key(row["name"]) == _family_key(name) and _family(row["name"]) != row["name"]}
+    if len(choices) > 1 and _family(name) not in choices:
+        _fail("Choose the recipe family", sorted(choices))
+    return next(iter(choices)) if len(choices) == 1 else _family(name)
+
+
+def _stock():
+    # Only use the filtered inventory reader, never the underlying workbook.
+    import importlib.util
+    script = Path(__file__).resolve().parents[2] / "inventory-read/scripts/inventory.py"
+    spec = importlib.util.spec_from_file_location("brix_inventory", script)
+    inventory = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(inventory)
+    return inventory.run("inventory")["items"]
+
+
+def _calendar(first, last):
+    import subprocess
+    from datetime import date, timedelta
+    start, end = date.fromisoformat(first), date.fromisoformat(last)
+    if not 0 <= (end - start).days < 14:
+        raise ValueError("Use a range of one to fourteen days.")
+    repo = Path.home() / "GitHub/mtl-craft-training-agent"
+    result = {"orders": [], "checks": [], "weeklyPrep": []}
+    while start <= end:
+        monday = start - timedelta(days=start.weekday())
+        through = min(monday + timedelta(days=6), end)
+        try:
+            cmd = ["/usr/local/bin/node", "--import", "tsx", "scripts/brix-week.ts",
+                   monday.isoformat(), start.isoformat(), through.isoformat()]
+            proc = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, timeout=90, check=True,
+                                  env={"HOME": str(Path.home()), "PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"})
+            part = json.loads(proc.stdout.strip().splitlines()[-1])
+            result["orders"].extend(part["orders"])
+            result["checks"].extend(part["checks"])
+            if part.get("weeklyPrep"):
+                result["weeklyPrep"].append({"fullWeekStarting": monday.isoformat(), "items": part["weeklyPrep"]})
+        except (OSError, subprocess.SubprocessError, KeyError, IndexError, ValueError):
+            result["checks"].append(f"CRM unavailable for {start} to {through}. Use supplied batch counts.")
+        start = through + timedelta(days=1)
+    return result
+
+
+def cmd_plan(args):
+    base, token = _config()
+    try:
+        data = _calendar(*args.dates) if args.dates else {"orders": [], "checks": []}
+    except ValueError as exc:
+        _fail(str(exc))
+    orders = data.pop("orders")
+    for raw in args.batch or []:
+        parts = [s.strip() for s in raw.split("|")]
+        if len(parts) not in (4, 6):
+            _fail('Use "event|formula|quantity|unit[|from|to]"')
+        event, formula, quantity, unit = parts[:4]
+        order = dict(event=event, formula=formula, quantity=quantity, unit=unit)
+        if len(parts) == 6:
+            order["replace"] = parts[4:]
+        orders.append(order)
+    if not orders:
+        if not args.dates:
+            _fail("Supply a batch or a date range.")
+        print(json.dumps({"ok": not data["checks"], "batches": [], **data}, ensure_ascii=False))
+        return
+    try:
+        stock = _stock()
+    except (ValueError, OSError, ImportError):
+        stock = None
+        data["checks"].append("Inventory offline. Verify quantities before buying.")
+    payload = {"orders": orders, "stock": stock, "onHand": args.on_hand or [], "containerMl": args.container_ml}
+    result = _call(f"{base}/api/hermes/plan", token, payload)
+    if args.brief:
+        for batch in result.get("batches", []):
+            batch["target"] = batch.pop("card").splitlines()[0]
+    print(json.dumps({"ok": True, **data, **result}, ensure_ascii=False, separators=(",", ":")))
 
 
 def cmd_scale(args):
@@ -477,6 +594,9 @@ def cmd_scale(args):
         source["prep"] = True
     if args.replace:
         source["replace"] = args.replace
+    for key in ("abv", "sugar", "acid", "dilution"):
+        if getattr(args, key) is not None:
+            source[key] = getattr(args, key)
     result = _call(f"{base}/api/hermes/scale", token, {**source, "request": request})
     result.pop("status", None)  # Also protect chats while older API builds drain.
     print(result["card"] if args.brief else json.dumps({"ok": True, **result}, indent=2))
@@ -584,6 +704,15 @@ def main():
         "coverage", help="What the corpus holds, and which course lessons are missing"
     ).set_defaults(func=cmd_coverage)
 
+    plan = sub.add_parser("plan", help="Read-only multi-batch production and stock check")
+    inputs = plan.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--batch", action="append", help="event|formula|quantity|unit[|from|to]")
+    inputs.add_argument("--dates", nargs=2, metavar=("FIRST", "LAST"), help="Booked dates YYYY-MM-DD inclusive")
+    plan.add_argument("--on-hand", nargs=3, action="append", metavar=("NAME", "TOTAL", "UNIT"))
+    plan.add_argument("--container-ml", help="Usable capacity for undiluted drink batches")
+    plan.add_argument("--brief", action="store_true", help="Combined requirements without individual ingredient cards")
+    plan.set_defaults(func=cmd_plan)
+
     scale = sub.add_parser("scale", help="Scale a saved or supplied recipe")
     method = sub.add_parser("method", help="How an approved formula is made")
     method.add_argument("--formula", required=True, help="Formula name or id")
@@ -593,6 +722,10 @@ def main():
     source.add_argument("--formula", help="Formula name or id")
     source.add_argument("--item", action="append", help="Ingredient|quantity|unit[|garnish], repeat per line")
     scale.add_argument("--name", help="Name of the supplied recipe")
+    scale.add_argument("--dilution", help="Added water as percent of original mix volume")
+    for field in ("abv", "sugar", "acid"):
+        scale.add_argument("--" + field, nargs=2, action="append", metavar=("NAME", "VALUE"),
+                           help="Ingredient ABV percent or grams per 100 ml. Include explicit zeros.")
     scale.add_argument("--bar", action="store_true", help="Drink pours in US fluid ounces and ml, whole drinks when stock-limited")
     scale.add_argument("--prep", action="store_true", help="Include linked house syrup recipes")
     scale.add_argument("--replace", nargs=2, metavar=("FROM", "TO"), help="Same-measure substitution for this calculation")
@@ -657,7 +790,7 @@ def main():
     taste.add_argument("--notes", required=True, help="Exactly what she said")
     taste.set_defaults(func=cmd_taste)
 
-    tests = sub.add_parser("tests", help="Every test of a recipe, with tastings")
+    tests = sub.add_parser("tests", aliases=["recall"], help="Every test of a recipe, with tastings")
     tests.add_argument("--family", required=True)
     tests.set_defaults(func=cmd_tests)
 
