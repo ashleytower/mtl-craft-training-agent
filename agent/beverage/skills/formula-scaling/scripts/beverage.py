@@ -323,7 +323,7 @@ def _items(raw_items):
 def cmd_test(args):
     """A test she made on a date: saved next to the others as
     "<family> - test <YYYY-MM-DD>" and logged with what changed. --made-on is the
-    date she made it, from her; never today by default."""
+    date she made it, including today for a test in progress."""
     base, token = _config()
     body = {"family": args.family, "made_on": args.made_on, "items": _items(args.item)}
     for key in ("change", "method"):
@@ -583,7 +583,7 @@ def main():
     save.add_argument("--method", default=None, help="How it is made, in her words")
     save.set_defaults(func=cmd_save)
 
-    MADE_ON = "YYYY-MM-DD she made it. Required: never guess or default to today."
+    MADE_ON = "YYYY-MM-DD she made it. Use today for a test in progress."
     test = sub.add_parser(
         "test", help="Save a test she made on a date, next to the earlier ones")
     test.add_argument("--family", required=True, help='The recipe, e.g. "Spicy Mango Jelly"')
