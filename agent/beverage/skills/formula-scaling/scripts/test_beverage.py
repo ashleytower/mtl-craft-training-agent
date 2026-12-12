@@ -53,3 +53,31 @@ class TestSearch(unittest.TestCase):
     def test_input_weight(self):
         _, api, _ = self.command("scale", "--formula", "Test", "--mode", "input-grams", "--value", "100")
         self.assertEqual(api.call_args.args[-1]["request"], {"mode": "inputGrams", "grams": "100"})
+
+    def test_pasted_recipe_goes_only_to_calculator(self):
+        _, api, jev = self.command("scale", "--name", "Muffins", "--makes", "8", "servings",
+            "--item", "Flour|1½|cups", "--item", "Sugar|1/3|cup", "--mode", "target-yield",
+            "--value", "24", "--unit", "servings")
+        api.assert_called_once()
+        path, _, body = api.call_args.args
+        self.assertEqual(path, "base/api/hermes/scale")
+        self.assertNotIn("formula", body)
+        self.assertEqual(body["recipe"]["items"][1]["quantity"], "1/3")
+        self.assertEqual(body["recipe"]["yield_value"], "8")
+        self.assertEqual(body["request"]["unit"], "servings")
+        jev.assert_not_called()
+
+    def test_save_and_test_preserve_yield(self):
+        for args in [("save", "--name", "Cake"), ("test", "--family", "Cake", "--made-on", "2026-12-12")]:
+            _, api, _ = self.command(*args, "--item", "Flour|1½|cups", "--makes", "8", "slices", "--category", "recipe")
+            body = api.call_args.args[-1]
+            self.assertEqual((body["yield_value"], body["yield_unit"]), ("8", "slices"))
+            self.assertEqual(body["product_category"], "recipe")
+
+    def test_brief_prints_only_batch(self):
+        with patch.object(b, "_config", return_value=("base", "token")), \
+             patch.object(b, "_call", return_value={"card": "Cake · 3×\nFlour 450 g"}), \
+             patch("sys.argv", ["beverage.py", "scale", "--formula", "Cake", "--mode", "multiplier", "--value", "3", "--brief"]), \
+             patch("sys.stdout", new_callable=io.StringIO) as out:
+            b.main()
+            self.assertEqual(out.getvalue(), "Cake · 3×\nFlour 450 g\n")

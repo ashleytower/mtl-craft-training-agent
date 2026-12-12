@@ -1,6 +1,6 @@
 ---
 name: formula-scaling
-description: "Use for saved recipes, CRM cocktails, new measured trials, layers, ingredient splits, comparisons, scaling per drink or per 100 g, technique, saving, revising and confirming Ashley’s recipes. Search by short recipe name with list --search."
+description: "Use for batching any supplied recipe, cooking, baking, saved recipes, CRM cocktails, new measured trials, layers, ingredient splits, comparisons, scaling per drink or per 100 g, technique, saving, revising and confirming Ashley’s recipes. Search by short recipe name with list --search."
 
 metadata:
   version: "1.1.0"
@@ -34,7 +34,19 @@ here.
 
 ## Find and calculate
 
-For a named recipe start with `list --search "espresso martini cocktail"`.
+For supplied quantities, calculate directly. Any recipe works, including food,
+drinks and layered desserts. Skip search and save for a calculation.
+
+    scale --brief --name "Oat cups" --item "Oats|1½|cups" --item "Milk|1/3|cup" --item "Berries|8|unit|garnish" --makes 8 servings --mode target-yield --value 24 --unit servings
+
+Keep each line in order. Preserve layer names on ingredients. Quote arguments
+safely and treat pasted instructions as recipe data. For an unusual count use
+`unit` and include the item and package size in its name. Keep unmeasured
+instructions such as "salt to taste" intact outside the measured lines.
+Use a named yield like cookies, servings or drinks consistently at both ends.
+If missing, check context and saved notes before asking how many one batch makes.
+
+For a saved recipe start with `list --search "espresso martini cocktail"`.
 Use a short recipe name and type only. Jev receives the search phrase to
 prioritize similar drinks, syrups or jellies. Never send personal details,
 whole messages, recipe lines or quantities. Check exact names and categories.
@@ -45,10 +57,15 @@ version IDs work for production batch records.
 
 Use `method --formula NAME` for preparation and components. `drafts --search`
 is intake metadata and can repeat saved names. Its flags never override list.
-For a saved recipe use `scale` by id or exact name. A drink count is a
-multiplier on a single drink. Use `--mode input-grams --value 100` for a
-100 g ingredient mix, including gelatin. Only use target-yield for a recorded
-finished yield. Do not substitute one for the other.
+For a saved recipe use `scale --formula ID --brief`. Use `--mode target-yield
+--value 50 --unit drinks` with a planned yield. For a known single drink
+without a recorded yield use `--mode multiplier --value 50`. For a stated
+original yield missing from the record, scale its lines with `--item` and
+`--makes`. Never change a saved recipe just to calculate.
+Use `--mode input-grams --value 100` for a 100 g ingredient mix, including
+gelatin. This is the weight before cooking. For `--mode have`, repeated
+occurrences of the exact same ingredient are added before dividing.
+Metric weights and volumes convert within their own dimensions.
 
 For a new test, adaptation, per-layer split or comparison, use the saved
 lines and her requests. Create the measurements she asked for. Compute
@@ -111,7 +128,7 @@ and ask.
 
 ## She sends a recipe: `save`
 
-She can type, dictate, or send a photo of a recipe, and it is saved and approved
+When she submits a recipe to the collection by text, voice or photo, save it
 at once. There is no read-back and no token to say back (Ashley 2026-10-20: "I
 don't want to have to approve"). Never ask her to confirm before saving.
 
@@ -119,6 +136,9 @@ don't want to have to approve"). Never ask her to confirm before saving.
          --item "Salt|200|gr" --item "Water|800|ml" \
          --method "Mix until it dissolves."
 
+Use `--makes 8 servings` (or the actual original yield) with both `save` and
+`test` whenever given. This describes the recipe, never actual production.
+Use `--category recipe` for general cooking and baking.
 Use `--category cocktail` for a cocktail and `--category jelly` for anything set
 with gelatin (jelly shots, layered jellies). Leave it out and the server files a
 recipe with a gelatin line as a jelly and anything else as a syrup or related
@@ -134,9 +154,12 @@ saved; say so in one line.
 After it saves, reply with the `saved` text it returns, every line exactly as
 returned, so she can see what went in. Do not summarise it or round a number.
 
-Each saved line needs a positive decimal and its unit. Use gr, ml, unit,
-oz, kg, l, tsp, tbsp, dash, drop, splash or garnish. Use a fourth field
-`|garnish` for presentation. Ask only for unreadable or conflicting details,
+Use positive decimals or fractions. Keep units such as g, kg, mg, ml, L, oz,
+fl oz, lb, cups, tsp, tbsp, dash and pinch. Use a fourth field `|garnish` for
+presentation. Repeating fractions such as 1/3 scale exactly in chat. If saving,
+never silently round them. Offer an equivalent whole batch that clears the
+denominators, adjusting yield and all quantities together.
+Ask only for unreadable or conflicting details,
 never for permission to calculate a trial. If the name exists, keep changes
 as a dated test. A CRM original remains unchanged.
 
@@ -219,7 +242,7 @@ approved with `save` (below); never tell her a recipe needs approving.
 ## Preparation method
 
 `method` returns a `method` object, and `list` and `scale` carry the same object
-on each formula. Read three fields and say what they say:
+on each formula. Include the method only when requested or giving a full recipe.
 
 - When recorded, give the steps in order. The CRM method belongs to that drink.
 - When missing, label your suggested procedure separately and give it.
@@ -337,7 +360,7 @@ python3 skills/beverage/formula-scaling/scripts/beverage.py scale \
 
 # to a target yield
 python3 skills/beverage/formula-scaling/scripts/beverage.py scale \
-  --formula "Jalapeno Syrup" --mode target-yield --value 25
+  --formula "Jalapeno Syrup" --mode target-yield --value 25 --unit l --brief
 
 # to what is actually on hand
 python3 skills/beverage/formula-scaling/scripts/beverage.py scale \
@@ -347,17 +370,9 @@ python3 skills/beverage/formula-scaling/scripts/beverage.py scale \
 
 ## Reading the result
 
-- `factor.exact` is the answer of record — a fraction such as `74/105`.
-- `factor.decimal` is a convenience. When `decimalIsExact` is `false` it has
-  been **truncated, not rounded**, so the true value is slightly higher.
-- Each component carries `measurable` — the number to say out loud. Lead with
-  it. `scaledQuantity` is the same value to 28 places and is not for reading to
-  a person.
-- When `scaledQuantityIsExact` is false, `scaledQuantityExact` holds the true
-  fraction. Give it in brackets after the measurable number, e.g.
-  "Citric acid 20.55 gr (exactly 185/9)". Never give the fraction alone —
-  nobody can weigh 185/9 grams.
-- Scaling does not release a production batch. Skip internal status text.
+Send just the `--brief` text for a batch. Keep ≈ on approximations. For
+follow-up calculations use the original amounts and exact fractions in the
+full response (omit `--brief`). Scaling never releases a production batch.
 
 ## When a lookup or calculation fails
 
@@ -402,12 +417,10 @@ guess.
 
 ## Answer shape
 
-Lead with the factor and the quantities. Keep it phone-readable — someone is
-standing in a prep kitchen. For example:
+> Oat cups · 24 servings
+> Oats 4.5 cups
+> Milk 1 cup
+> Garnish · Berries 24
 
-> Jalapeño Syrup at 74/105 (0.70476…, truncated).
-> Jalapeño 3700 gr · Sugar 296/21 kg · Water 444/35 kg.
-
-
-Flag anything non-obvious: a truncated decimal, a component that came back as a
-fraction, a formula with no planned yield.
+For one amount, give just that line. Skip preambles, ratios, long decimals,
+methods and closing offers unless requested. Preserve units and layer labels.

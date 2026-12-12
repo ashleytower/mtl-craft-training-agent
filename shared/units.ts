@@ -20,7 +20,13 @@ export const UNIT_SPELLINGS: Record<string, string> = {
   l: "l", lt: "l", liter: "l", litre: "l", liters: "l", litres: "l",
   tsp: "tsp", teaspoon: "tsp", teaspoons: "tsp",
   tbsp: "tbsp", tablespoon: "tbsp", tablespoons: "tbsp",
-  cup: "cup", cups: "cup",
+  cup: "cup", cups: "cup", tasse: "cup", tasses: "cup",
+  lb: "lb", lbs: "lb", pound: "lb", pounds: "lb",
+  "fl oz": "fl oz", "fluid ounce": "fl oz", "fluid ounces": "fl oz",
+  mg: "mg", milligrams: "mg", cl: "cl", dl: "dl",
+  servings: "serving", serving: "serving", portions: "serving", portion: "serving",
+  drinks: "drink", drink: "drink", shots: "shot", shot: "shot",
+  batches: "batch", batch: "batch",
   unit: "unit", units: "unit", each: "unit", ea: "unit",
   piece: "unit", pieces: "unit", pc: "unit", pcs: "unit",
 };
@@ -28,7 +34,7 @@ export const UNIT_SPELLINGS: Record<string, string> = {
 /** Canonical label for comparison. Unknown units compare as themselves. */
 export function canonicalUnit(unit: string): string {
   const key = unit.trim().toLowerCase();
-  return UNIT_SPELLINGS[key] ?? key;
+  return Object.hasOwn(UNIT_SPELLINGS, key) ? UNIT_SPELLINGS[key] : key;
 }
 
 /**

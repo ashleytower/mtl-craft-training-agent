@@ -14,7 +14,8 @@
 import type { Express, Request, Response } from "express";
 import { hermesIdentityFromRequest } from "./_core/hermesService";
 import * as beverage from "./beverageClient";
-import { measurable, scaleFormula, type NormalizedFormula } from "./beverageScaling";
+import { displayMeasure, parseSpec } from "./recipeInput";
+import { measurable, scaleFormula, type ScaleRequest, type ScaleResult, type NormalizedFormula } from "./beverageScaling";
 import { swapSugar } from "./sugarSwap";
 import { embedToLiteral } from "./knowledgeEmbedding";
 import { isLocalTranscript } from "./knowledgeCorpus";
@@ -37,6 +38,7 @@ type ApprovedFormula = {
   components: Array<{
     line_number: number;
     ingredient_name: string;
+    component_role?: string;
     quantity: string;
     unit: string;
   }>;
@@ -122,10 +124,40 @@ function toNormalized(formula: ApprovedFormula): NormalizedFormula {
     components: (formula.components ?? []).map(c => ({
       lineNumber: c.line_number,
       ingredientName: c.ingredient_name,
+      role: c.component_role,
       quantity: c.quantity,
       unit: c.unit,
     })),
   };
+}
+
+// Keep common kitchen fractions exact. Use a marked approximation for
+// recurring weights and volumes, with the exact value in the full response.
+function batchAmount(value: string, fraction?: string, unit?: string): string {
+  if (!fraction) return value;
+  const [n, d] = fraction.split("/").map(BigInt);
+  if (d <= 12n && !/^(mg|g|gr|kg|ml|cl|dl|l|oz|fl oz|lb)$/i.test(unit ?? "")) {
+    return n < d ? fraction : `${n / d} ${n % d}/${d}`;
+  }
+  const short = measurable(value, false);
+  return /^0(?:\.0+)?$/.test(short) ? fraction : "≈" + short;
+}
+
+function batchCard(result: ScaleResult, request: ScaleRequest): string {
+  const output = result.scaledYield;
+  const target = request.mode === "inputGrams" ? `${request.grams} g mix`
+    : output && output.unit ? displayMeasure(batchAmount(output.value, output.exact, output.unit), output.unit)
+    : `${result.factor.decimalIsExact ? result.factor.decimal : result.factor.exact}×`;
+  const lines = [`${result.name} · ${target}`];
+  const garnish: string[] = [];
+  for (const c of result.components) {
+    const value = batchAmount(c.scaledQuantity, c.scaledQuantityExact, c.unit);
+    const line = `${c.ingredientName} ${displayMeasure(value, c.unit)}`;
+    if (c.role === "garnish" || c.unit === "garnish") garnish.push(line);
+    else lines.push(line);
+  }
+  if (garnish.length) lines.push("Garnish · " + garnish.join(", "));
+  return lines.join("\n");
 }
 
 /**
@@ -522,46 +554,75 @@ export function registerHermesRoutes(app: Express) {
       return;
     }
 
-    const { formula, request: scaleRequest } = req.body ?? {};
-    if (typeof formula !== "string" || !formula.trim()) {
-      res.status(400).json({ error: "formula (id or name) is required" });
-      return;
-    }
+    const { formula, recipe, request: scaleRequest } = req.body ?? {};
     if (!scaleRequest || typeof scaleRequest !== "object") {
       res.status(400).json({ error: "request is required" });
       return;
     }
 
-    let catalogue;
-    try {
-      catalogue = await recipeCatalogue(identity);
-    } catch (error) {
-      res.status(502).json({
-        error: error instanceof Error ? error.message : "lookup failed",
-      });
-      return;
-    }
-
-    const found = findApproved(catalogue.formulas, formula);
-    if ("status" in found) {
-      if (found.status === 404 && catalogue.warning) {
-        res.status(503).json({ error: catalogue.warning });
-      } else if (found.status === 404 && catalogue.incomplete.some(n => n.trim().toLowerCase() === formula.trim().toLowerCase())) {
-        res.status(422).json({ error: "Cocktail found but its ingredient measurements are incomplete." });
-      } else {
-        res.status(found.status).json(found.body);
+    let input: NormalizedFormula;
+    let source: string;
+    let method: StoredMethod;
+    if (recipe != null) {
+      if (formula != null) {
+        res.status(400).json({ error: "Supply either a saved formula or an inline recipe" });
+        return;
       }
-      return;
+      const { spec, error } = parseSpec(recipe, true);
+      if (!spec) {
+        res.status(400).json({ error });
+        return;
+      }
+      input = {
+        formulaVersionId: "", name: spec.name,
+        intendedYieldValue: spec.yieldValue ?? null, intendedYieldUnit: spec.yieldUnit ?? null,
+        components: spec.items.map((i, index) => ({
+          lineNumber: index + 1, ingredientName: i.ingredient_name,
+          quantity: i.quantity, unit: i.unit, role: i.role,
+        })),
+      };
+      source = "inline";
+      method = null;
+    } else {
+      if (typeof formula !== "string" || !formula.trim()) {
+        res.status(400).json({ error: "formula (id or name) is required" });
+        return;
+      }
+      let catalogue;
+      try {
+        catalogue = await recipeCatalogue(identity);
+      } catch (error) {
+        res.status(502).json({
+          error: error instanceof Error ? error.message : "lookup failed",
+        });
+        return;
+      }
+
+      const found = findApproved(catalogue.formulas, formula);
+      if ("status" in found) {
+        if (found.status === 404 && catalogue.warning) {
+          res.status(503).json({ error: catalogue.warning });
+        } else if (found.status === 404 && catalogue.incomplete.some(n => n.trim().toLowerCase() === formula.trim().toLowerCase())) {
+          res.status(422).json({ error: "Cocktail found but its ingredient measurements are incomplete." });
+        } else {
+          res.status(found.status).json(found.body);
+        }
+        return;
+      }
+      input = toNormalized(found.formula);
+      source = found.formula.source ?? "beverage";
+      method = found.formula.process_json;
     }
 
     try {
-      const result = scaleFormula(toNormalized(found.formula), scaleRequest);
+      const result = scaleFormula(input, scaleRequest);
       res.json({
         ...result,
-        source: found.formula.source ?? "beverage",
+        source, card: batchCard(result, scaleRequest),
+        formulaVersionId: result.formulaVersionId || null,
         // Scaling is when someone is about to make the thing, so the method
         // belongs in this response rather than behind another call.
-        method: methodForAgent(found.formula.process_json),
+        method: methodForAgent(method),
         factor: {
           ...result.factor,
           measurable: measurable(result.factor.decimal, result.factor.decimalIsExact),

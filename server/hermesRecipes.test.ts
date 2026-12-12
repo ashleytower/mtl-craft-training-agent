@@ -19,11 +19,11 @@ const saved = { id: "v1", name: "Espresso Martini Jell-O", product_category: "je
 const handlers = new Map<string, Function>();
 const add = (path: string, handler: Function) => handlers.set(path, handler);
 registerHermesRoutes({ get: add, post: add } as never);
-async function read(formula?: string) {
+async function read(formula?: string, payload?: unknown) {
   let status = 200;
   let body: any;
-  await handlers.get("/api/hermes/" + (formula ? "scale" : "formulas"))!(
-    { body: { formula, request: { mode: "multiplier", multiplier: "50" } } },
+  await handlers.get("/api/hermes/" + (formula || payload ? "scale" : "formulas"))!(
+    { body: payload ?? { formula, request: { mode: "multiplier", multiplier: "50" } } },
     { status(n: number) { status = n; return this; }, json(data: unknown) { body = data; } }
   );
   return { status, body };
@@ -64,4 +64,42 @@ it("isolates malformed CRM records from other recipes", async () => {
   vi.mocked(listCrmRecipes).mockResolvedValue([martini, { ...martini, name: "Incomplete", ingredients: [null as never] }]);
   expect((await read()).body.incomplete).toEqual(["Incomplete"]);
   expect((await read(saved.name)).status).toBe(200);
+});
+
+it("batches a recipe directly without looking up or storing anything", async () => {
+  vi.clearAllMocks();
+  const recipe = { name: "Brunch", yield_value: 8, yield_unit: "servings", items: [
+    { ingredient_name: "Oats", quantity: "1½", unit: "cups" },
+    { ingredient_name: "Milk", quantity: "1/3", unit: "cup" },
+    { ingredient_name: "Salt", quantity: "0.001", unit: "g" },
+    { ingredient_name: "Berries", quantity: "8", unit: "unit", role: "garnish" },
+  ] };
+  const r = await read(undefined, {recipe, request: {mode: "targetYield", targetYieldValue: "24", unit: "serving"}});
+  expect(r.status).toBe(200);
+  expect(r.body.card).toBe("Brunch · 24 servings\nOats 4.5 cups\nMilk 1 cup\nSalt 0.003 g\nGarnish · Berries 24");
+  expect(r.body.source).toBe("inline");
+  expect(listApprovedFormulas).not.toHaveBeenCalled();
+  expect(listCrmRecipes).not.toHaveBeenCalled();
+  expect((await read(undefined, {recipe: {...recipe, items: []}, request: {mode:"multiplier", multiplier:2}})).status).toBe(400);
+});
+
+it("keeps garnish separate from the pour", async () => {
+  expect((await read(martini.name)).body.card).toBe("Espresso Martini · 50 drinks\nVodka 75 oz\nGarnish · Beans 150");
+});
+
+it("uses kitchen fractions for thirds and a short yield on divided batches", async () => {
+  const recipe = { name: "Oats", yield_value: 4, yield_unit: "servings", items: [
+    { ingredient_name: "Milk", quantity: 1, unit: "cup" },
+    { ingredient_name: "Oats", quantity: 100, unit: "g" },
+  ] };
+  const r = await read(undefined, {recipe, request: {mode: "multiplier", multiplier: "⅓"}});
+  expect(r.body.card).toBe("Oats · 1 1/3 servings\nMilk 1/3 cup\nOats ≈33.33 g");
+});
+
+it("preserves small recurring quantities on a brief batch card", async () => {
+  const recipe = { name: "Dough", items: [
+    { ingredient_name: "Sugar", quantity: "0.05", unit: "kg" },
+  ] };
+  const r = await read(undefined, {recipe, request: {mode: "multiplier", multiplier: "⅓"}});
+  expect(r.body.card).toContain("Sugar ≈0.01666 kg");
 });

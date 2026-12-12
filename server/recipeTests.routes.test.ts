@@ -86,6 +86,7 @@ beforeEach(() => {
       id: `v${n}`, formula_key: v.formulaKey, name: v.name, version_number: prior + 1,
       product_category: (stored[0] as any)?.product_category,
       process_json: { source: "notion_draft", steps: [], raw: (stored[0] as any)?.original_recipe_json?.method_source_text ?? null },
+      intended_yield_value: v.yieldValue, intended_yield_unit: v.yieldUnit,
       components: v.components,
     };
     (createFormulaVersion as any).last = row;
@@ -251,4 +252,17 @@ describe("what the recipe test routes may call", () => {
     expect(calls).toEqual(["listApprovedFormulas", "listRecipeTests", "openRecipeTest", "recordRecipeTasting"]);
     expect(src).not.toMatch(/approveFormulaVersion|createFormulaVersion|ingestFormulaDrafts/);
   });
+});
+
+it("preserves original servings through tests, confirmation and comparison", async () => {
+  const call = harness();
+  for (const [made_on, yield_value] of [["2026-10-20","8"], ["2026-10-21","12"]]) {
+    const r = await call("/api/hermes/recipe/test", {...test1, made_on, yield_value, yield_unit: "servings"});
+    expect(r.status).toBe(200);
+    expect(r.body.saved).toContain(yield_value + " servings");
+  }
+  expect((await call("/api/hermes/recipe/confirm", test1)).status).toBe(200);
+  const history = (await call("/api/hermes/recipe/tests", test1)).body;
+  expect(history.confirmed.yield).toBe("8");
+  expect(history.tests.map((t: any) => [t.yield, t.is_confirmed])).toEqual([["8",true],["12",false]]);
 });

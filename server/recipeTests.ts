@@ -21,6 +21,7 @@ import type { Express, Request, Response } from "express";
 import * as beverage from "./beverageClient";
 import { hermesIdentityFromRequest } from "./_core/hermesService";
 import { ownerForDecision } from "./ownerDecisions";
+import { storedQuantity } from "./recipeInput";
 import { parseSpec, saveApproved, type RecipeSpec } from "./recipeProposals";
 
 type Owner = NonNullable<ReturnType<typeof ownerForDecision>>;
@@ -30,6 +31,8 @@ type ApprovedRow = {
   formula_key: string;
   name: string;
   product_category: string | null;
+  intended_yield_value?: string | number | null;
+  intended_yield_unit?: string | null;
   process_json?: { raw?: string | null; steps?: Array<{ text?: string }> } | null;
   components: Array<{ ingredient_name: string; quantity: number | string; unit: string; component_role?: string }>;
 };
@@ -45,8 +48,13 @@ export function madeOnDate(raw: unknown): string | null {
 export const testName = (family: string, madeOn: string) => `${family.trim()} - test ${madeOn}`;
 
 const BAD_DATE = "made_on must be the date she made it, YYYY-MM-DD. Never guess it.";
-const lineText = (c: ApprovedRow["components"][number]) => `${c.ingredient_name} ${String(c.quantity)} ${c.unit}`;
+const lineText = (c: ApprovedRow["components"][number]) => `${c.ingredient_name} ${storedQuantity(c.quantity)} ${c.unit}`;
+const yieldOf = (row: ApprovedRow) => ({
+  yield: row.intended_yield_value == null ? null : storedQuantity(row.intended_yield_value),
+  yield_unit: row.intended_yield_unit ?? null,
+});
 const sameLines = (a: ApprovedRow, b: ApprovedRow) =>
+  JSON.stringify(yieldOf(a)) === JSON.stringify(yieldOf(b)) &&
   JSON.stringify(a.components.map(lineText)) === JSON.stringify(b.components.map(lineText));
 
 function methodOf(row: ApprovedRow): string | null {
@@ -166,13 +174,14 @@ export function registerRecipeTestRoutes(app: Express): void {
         approved.find(a => a.name.trim().toLowerCase() === f.family.toLowerCase()) ?? null;
       res.json({
         family: f.family,
-        confirmed: confirmed ? { name: confirmed.name, lines: confirmed.components.map(lineText) } : null,
+        confirmed: confirmed ? { name: confirmed.name, ...yieldOf(confirmed), lines: confirmed.components.map(lineText) } : null,
         tests: tests.map(t => {
           const row = approved.find(a => a.id === t.formula_version_id) ?? null;
           return {
             made_on: t.made_on,
             change: t.change,
             name: row?.name ?? null,
+            ...(row ? yieldOf(row) : {}),
             lines: row ? row.components.map(lineText) : [],
             tastings: t.tastings,
             is_confirmed: Boolean(row && confirmed && sameLines(row, confirmed)),
@@ -202,11 +211,13 @@ export function registerRecipeTestRoutes(app: Express): void {
         product_category: (row.product_category ?? "syrup_or_related_product") as RecipeSpec["product_category"],
         items: row.components.map(c => ({
           ingredient_name: c.ingredient_name,
-          quantity: String(c.quantity),
+          quantity: storedQuantity(c.quantity),
           unit: c.unit as RecipeSpec["items"][number]["unit"],
           role: c.component_role === "garnish" ? "garnish" : "ingredient",
         })),
         method: methodOf(row),
+        yieldValue: yieldOf(row).yield ?? undefined,
+        yieldUnit: row.intended_yield_unit ?? undefined,
       };
       const out = await saveApproved(f.owner, spec, {
         replace: true,

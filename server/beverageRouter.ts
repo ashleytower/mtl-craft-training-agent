@@ -34,7 +34,7 @@ const processStepInput = z.object({
 
 const scaleRequest = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("multiplier"), multiplier: decimalString }),
-  z.object({ mode: z.literal("targetYield"), targetYieldValue: decimalString }),
+  z.object({ mode: z.literal("targetYield"), targetYieldValue: decimalString, unit: z.string().trim().min(1).optional() }),
   z.object({
     mode: z.literal("limitingIngredient"),
     ingredientName: z.string().trim().min(1, "ingredientName is required"),
@@ -54,6 +54,7 @@ type ApprovedFormula = {
   approved_at: string | null;
   components: Array<{
     line_number: number;
+    component_role?: string;
     ingredient_name: string;
     quantity: string;
     unit: string;
@@ -213,6 +214,7 @@ export const beverageRouter = router({
         intendedYieldUnit: match.intended_yield_unit,
         components: (match.components ?? []).map(c => ({
           lineNumber: c.line_number,
+          role: c.component_role,
           ingredientName: c.ingredient_name,
           quantity: c.quantity,
           unit: c.unit,

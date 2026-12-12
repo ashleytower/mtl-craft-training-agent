@@ -21,34 +21,17 @@ import type { Express, Request, Response } from "express";
 import { createHash } from "node:crypto";
 import * as beverage from "./beverageClient";
 import { hermesIdentityFromRequest } from "./_core/hermesService";
-import { canonicalUnit } from "../shared/units";
 import { resolveDraftIngredients } from "../shared/ingredients";
 import { ownerForDecision } from "./ownerDecisions";
 
-// Preserve the given dimension. Never convert ounces into a weight or volume.
-const HOUSE_UNITS = ["gr", "ml", "unit", "oz", "kg", "l", "tsp", "tbsp", "dash", "drop", "splash", "garnish"] as const;
-const CATEGORIES = ["syrup_or_related_product", "cocktail", "jelly"] as const;
-const MAX_ITEMS = 40;
-
-export type SpecItem = {
-  ingredient_name: string;
-  quantity: string;
-  unit: (typeof HOUSE_UNITS)[number];
-  role: "ingredient" | "garnish";
-};
-
-export type RecipeSpec = {
-  name: string;
-  product_category: (typeof CATEGORIES)[number];
-  items: SpecItem[];
-  method: string | null;
-};
-
-export type ParsedSpec = { spec: RecipeSpec | null; error: string | null };
+import { parseMethodDraft } from "../shared/method";
+import { displayMeasure, parseSpec, storedQuantity, type RecipeSpec } from "./recipeInput";
+export { parseSpec, type SpecItem, type RecipeSpec, type ParsedSpec } from "./recipeInput";
 
 /** `Saline Solution` -> `saline-solution`, the shape every other formula key uses. */
 export function formulaKey(name: string): string {
-  return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const key = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return key || "recipe-" + createHash("sha256").update(name.trim().normalize()).digest("hex").slice(0, 20);
 }
 
 /**
@@ -67,69 +50,19 @@ export function specFingerprint(spec: RecipeSpec): string {
       i.ingredient_name.trim().toLowerCase(), i.quantity.trim(), i.unit, i.role,
     ]),
     method: (spec.method ?? "").trim(),
+    yieldValue: spec.yieldValue, yieldUnit: spec.yieldUnit,
   };
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex").slice(0, 12);
 }
 
-const bad = (error: string): ParsedSpec => ({ spec: null, error });
-
-export function parseSpec(input: unknown): ParsedSpec {
-  const raw = (input ?? {}) as Record<string, unknown>;
-
-  const name = typeof raw.name === "string" ? raw.name.trim() : "";
-  if (!name) return bad("the recipe needs a name");
-  if (name.length > 120) return bad("that name is too long to be a recipe name");
-
-  // No category given: a gelatin line makes it a jelly, anything else a syrup
-  // (the old default, which is how four jelly shots ended up filed as syrups).
-  const given = typeof raw.product_category === "string" ? raw.product_category.trim() : "";
-  const hasGelatin = Array.isArray(raw.items) && raw.items.some(
-    i => /g[eé]latin/i.test(String((i as Record<string, unknown> | null)?.ingredient_name ?? ""))
-  );
-  const category = given || (hasGelatin ? "jelly" : "syrup_or_related_product");
-  if (!CATEGORIES.includes(category as never)) {
-    return bad(`product_category must be one of ${CATEGORIES.join(", ")}`);
-  }
-
-  const rawItems = Array.isArray(raw.items) ? raw.items : null;
-  if (!rawItems || rawItems.length === 0) return bad("the recipe needs at least one ingredient");
-  if (rawItems.length > MAX_ITEMS) return bad(`at most ${MAX_ITEMS} ingredients per recipe`);
-
-  const items: SpecItem[] = [];
-  for (const entry of rawItems) {
-    const it = (entry ?? {}) as Record<string, unknown>;
-    const iname = typeof it.ingredient_name === "string" ? it.ingredient_name.trim() : "";
-    if (!iname) return bad("every ingredient needs a name");
-
-    // A quantity is what somebody measures. It is required, it must be a number,
-    // and it must be positive — a zero line is the shape that made a Notion row
-    // unversionable rather than a real ingredient.
-    const qtyRaw = it.quantity;
-    const qty = typeof qtyRaw === "number" ? String(qtyRaw) : String(qtyRaw ?? "").trim();
-    if (!qty) return bad(`"${iname}" has no quantity`);
-    if (!/^\d+(\.\d+)?$/.test(qty)) return bad(`"${iname}" has a quantity that is not a number: ${qty}`);
-    if (Number(qty) <= 0) return bad(`"${iname}" has a quantity of ${qty}`);
-
-    const unit = typeof it.unit === "string" ? canonicalUnit(it.unit) : "";
-    if (!HOUSE_UNITS.includes(unit as never)) {
-      return bad(`"${iname}" has unit "${unit || "(none)"}", which is not one of ${HOUSE_UNITS.join(", ")}`);
-    }
-
-    const role = it.role === "garnish" ? "garnish" : "ingredient";
-    items.push({ ingredient_name: iname, quantity: qty, unit: unit as SpecItem["unit"], role });
-  }
-
-  const method = typeof raw.method === "string" && raw.method.trim() ? raw.method.trim() : null;
-  return { spec: { name, product_category: category as RecipeSpec["product_category"], items, method }, error: null };
-}
-
 /** Every saved line, in words, so she sees exactly what went in. */
 export function renderSaved(spec: RecipeSpec): string {
-  const lines = [`${spec.name} (${spec.product_category.replace(/_/g, " ")})`, ""];
+  const lines = [spec.yieldValue && spec.yieldUnit
+    ? `${spec.name} · ${displayMeasure(spec.yieldValue, spec.yieldUnit)}` : spec.name];
   for (const i of spec.items) {
     lines.push(`  ${i.ingredient_name} — ${i.quantity} ${i.unit}${i.role === "garnish" ? " (garnish)" : ""}`);
   }
-  lines.push("", spec.method ? `Method:\n${spec.method}` : "No method given.");
+  if (spec.method) lines.push(spec.method);
   return lines.join("\n");
 }
 
@@ -146,6 +79,7 @@ export function draftFor(spec: RecipeSpec, fingerprint: string) {
       quantity_raw: i.quantity,
       quantity_normalized: i.quantity,
       unit_name: i.unit,
+      component_role: i.role,
     })),
     method_source_text: spec.method,
     method_source_text_hi: null,
@@ -160,8 +94,8 @@ export function draftFor(spec: RecipeSpec, fingerprint: string) {
       ...recipe,
       content_sha256: createHash("sha256").update(JSON.stringify(recipe)).digest("hex"),
     },
-    intended_yield_value: null,
-    intended_yield_unit: null,
+    intended_yield_value: spec.yieldValue ?? null,
+    intended_yield_unit: spec.yieldUnit ?? null,
     warnings: [],
   };
 }
@@ -244,6 +178,8 @@ export async function saveApproved(
 
     const version = await beverage.createFormulaVersion(owner, {
       formulaDraftId: draft.id,
+      yieldValue: spec.yieldValue, yieldUnit: spec.yieldUnit,
+      processSteps: parseMethodDraft(spec.method),
       formulaKey: key,
       name: spec.name,
       components: spec.items.map((i, index) => ({
@@ -261,9 +197,21 @@ export async function saveApproved(
     });
 
     const live = (await beverage.listApprovedFormulas(owner)) as Array<{
-      formula_key: string; components: unknown[];
+      id: string; formula_key: string; intended_yield_value?: string | number | null;
+      intended_yield_unit?: string | null;
+      components: Array<{ingredient_name: string; quantity: string | number; unit: string; component_role: string}>;
     }>;
-    const scalable = (live.find(f => f.formula_key === key)?.components ?? []).length > 0;
+    const row = live.find(f => f.id === version.id && f.formula_key === key);
+    if (!row || (row.intended_yield_value == null ? undefined : storedQuantity(row.intended_yield_value)) !== spec.yieldValue ||
+        (row.intended_yield_unit ?? "") !== (spec.yieldUnit ?? "") ||
+        row.components.length !== spec.items.length || !row.components.every((c, i) => {
+          const item = spec.items[i];
+          return c.ingredient_name === item.ingredient_name && storedQuantity(c.quantity) === item.quantity &&
+            c.unit === item.unit && c.component_role === item.role;
+        })) {
+      return reply(502, { error: "Saved but could not read back the same ingredients and yield. Check the saved version before retrying.",
+        version_id: version.id });
+    }
 
     return reply(200, {
       approved: true,
@@ -271,11 +219,8 @@ export async function saveApproved(
       name: spec.name,
       version_id: version.id,
       version_number: version.version_number,
-      scalable,
+      scalable: true,
       saved: renderSaved(spec),
-      note: scalable
-        ? "Approved and scalable. Ask for it by name with a multiplier."
-        : "Approved, but it did not come back scalable — do not rely on it until that is looked at.",
     });
   } catch (err) {
     return reply(502, { error: err instanceof Error ? err.message : "could not record the recipe" });
