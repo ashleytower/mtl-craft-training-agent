@@ -29,7 +29,7 @@ class TestSearch(unittest.TestCase):
         data, api, jev = self.command("list", "--search", "espresso martini drink", hint="cocktail")
         self.assertEqual(data["formulas"], [self.rows[1], self.rows[0]])
         jev.assert_called_once_with("espresso martini drink")
-        api.assert_called_once_with("base/api/hermes/formulas", "token")
+        api.assert_called_once_with("base/api/hermes/formulas?match=espresso+martini+drink", "token")
 
     def test_exact_name_wins_even_with_wrong_hint(self):
         data, _, _ = self.command("list", "--search", "espresso martini", hint="jelly")
@@ -95,3 +95,33 @@ class TestSearch(unittest.TestCase):
             self.assertEqual(data["formulas"][0]["yield_unit"], "drink")
             self.assertNotIn("components", data["formulas"][0])
             self.assertNotIn("method", data["formulas"][0])
+
+    def test_nonbrief_keeps_exact_detail_without_production_flags(self):
+        with patch.object(b, "_config", return_value=("base", "token")), \
+             patch.object(b, "_call", return_value={"status": "not_released", "factor": {"exact":"50"}, "card":"Drink · 50 drinks"}), \
+             patch("sys.argv", ["beverage.py", "scale", "--formula", "Drink", "--mode", "multiplier", "--value", "50"]), \
+             patch("sys.stdout", new_callable=io.StringIO) as out:
+            b.main()
+            result = json.loads(out.getvalue())
+            self.assertNotIn("status", result)
+            self.assertEqual(result["factor"]["exact"], "50")
+
+    def test_catalogue_match_wins_even_without_jev(self):
+        rows = [dict(row, id=str(i)) for i,row in enumerate(self.rows)]
+        with patch.object(b, "_call", return_value={"formulas":rows,"match_ids":["1"]}), \
+             patch.object(b, "_config", return_value=("base", "token")), \
+             patch.object(b, "_recipe_kind", return_value=None), \
+             patch("sys.argv", ["beverage.py","list","--brief","--search","Espresso Martinis"]), \
+             patch("sys.stdout", new_callable=io.StringIO) as out:
+            b.main()
+            self.assertEqual(json.loads(out.getvalue())["formulas"][0]["id"],"1")
+
+    def test_method_uses_same_plural_lookup_as_scale(self):
+        rows = [dict(row, id=str(i)) for i,row in enumerate(self.rows)]
+        with patch.object(b, "_call", return_value={"formulas":rows,"match_ids":["1"]}) as api, \
+             patch.object(b, "_config", return_value=("base", "token")), \
+             patch("sys.argv", ["beverage.py","method","--formula","Espresso Martinis"]), \
+             patch("sys.stdout", new_callable=io.StringIO) as out:
+            b.main()
+            self.assertEqual(json.loads(out.getvalue())["name"],"Espresso Martini")
+            api.assert_called_once_with("base/api/hermes/formulas?match=Espresso+Martinis", "token")

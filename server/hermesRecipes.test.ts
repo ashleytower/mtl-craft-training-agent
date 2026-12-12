@@ -19,11 +19,11 @@ const saved = { id: "v1", name: "Espresso Martini Jell-O", product_category: "je
 const handlers = new Map<string, Function>();
 const add = (path: string, handler: Function) => handlers.set(path, handler);
 registerHermesRoutes({ get: add, post: add } as never);
-async function read(formula?: string, payload?: unknown) {
+async function read(formula?: string, payload?: unknown, match?: string) {
   let status = 200;
   let body: any;
   await handlers.get("/api/hermes/" + (formula || payload ? "scale" : "formulas"))!(
-    { body: payload ?? { formula, request: { mode: "multiplier", multiplier: "50" } } },
+    { query: { match }, body: payload ?? { formula, request: { mode: "multiplier", multiplier: "50" } } },
     { status(n: number) { status = n; return this; }, json(data: unknown) { body = data; } }
   );
   return { status, body };
@@ -102,4 +102,39 @@ it("preserves small recurring quantities on a brief batch card", async () => {
   ] };
   const r = await read(undefined, {recipe, request: {mode: "multiplier", multiplier: "⅓"}});
   expect(r.body.card).toContain("Sugar ≈0.01666 kg");
+});
+
+it("matches plural and typed drink requests across lookup and scaling, keeping the kitchen answer separate", async () => {
+  vi.mocked(listCrmRecipes).mockResolvedValue([{...martini,ingredients: [
+    ...martini.ingredients,
+    { name: "Kahlua", unit: "oz", quantityPerDrink: 0.5, type: "alcohol" },
+    { name: "Espresso", unit: "oz", quantityPerDrink: 1, type: "others" },
+    { name: "Simple Syrup", unit: "oz", quantityPerDrink: 0.5, type: "syrup" },
+  ]}]);
+  for (const name of ["Espresso Martini", "Espresso Martinis", "espresso martini cocktail", "Espresso Martini drinks"]) {
+    const r = await read(name);
+    expect(r.status).toBe(200);
+    expect(r.body).not.toHaveProperty("status");
+    expect(r.body.card).toBe("Espresso Martini · 50 drinks\nVodka 75 oz\nKahlua 25 oz\nEspresso 50 oz\nSimple Syrup 25 oz\n175 oz total · 3.5 oz per drink\nGarnish · Beans 150");
+    expect((await read(undefined, undefined, name)).body.match_ids).toEqual(["crm:espresso-martini"]);
+  }
+  expect((await read("Espresso Martini Jell-O")).body.formulaVersionId).toBe("v1");
+  expect((await read("Espresso Martini jelly")).status).toBe(404);
+  expect((await read("espresso")).status).toBe(404);
+});
+
+it("keeps exact names ahead of plural alternatives and declines ambiguous drink matches", async () => {
+  vi.mocked(listCrmRecipes).mockResolvedValue([martini, {...martini, id:"v2"}]);
+  expect((await read("Espresso Martinis")).status).toBe(409);
+  vi.mocked(listApprovedFormulas).mockResolvedValue([{...saved, name: "Espresso Martinis"}]);
+  expect((await read("Espresso Martinis")).body.formulaVersionId).toBe("v1");
+});
+
+it("sums only uniform drink measures and uses the actual serving yield", async () => {
+  const items = [{ingredient_name:"Apple",quantity:150,unit:"ml"},{ingredient_name:"Tea",quantity:50,unit:"ml"}];
+  const request = {mode:"targetYield",targetYieldValue:12,unit:"drinks"};
+  const batch = (lines: typeof items) => read(undefined, {recipe:{name:"Tea punch",yield_value:4,yield_unit:"drinks",items:lines}, request});
+  expect((await batch(items)).body.card).toContain("600 ml total · 50 ml per drink");
+  expect((await batch([...items,{ingredient_name:"Ice",quantity:4,unit:"unit"}])).body.card).not.toContain("total");
+  expect((await batch([items[0],{...items[1],unit:"oz"}])).body.card).not.toContain("total");
 });

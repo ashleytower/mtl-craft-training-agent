@@ -82,3 +82,8 @@ class TestTrace(unittest.TestCase):
         rows=[("x",1,100,"user","What is this?",None),("x",2,110,"user","Batch that",None),
               ("x",3,120,"assistant","Here's the batch",None)]
         self.assertEqual([e["status"] for e in brix_trace.outcomes(rows,now=500)],["check_overlap","answered"])
+
+    def test_internal_release_label_does_not_count_as_a_good_reply(self):
+        for reply in ("Batch status: **not released**.", "NOT_RELEASED", "Batch not-released"):
+            rows=[("x",1,100,"user","Batch 50",None),("x",2,110,"assistant",reply,None)]
+            self.assertEqual(brix_trace.outcomes(rows,now=120)[0]["status"],"internal_status")
