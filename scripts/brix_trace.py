@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 STOP = re.compile(r"\b(?:not an approved recipe|not approved for scaling|needs? (?:to be )?approv(?:al|ed)|i don['’]t know what (?:that|this|it) is|je ne sais pas ce que c['’]est|recette non approuvée)\b", re.I)
+INTERNAL_STATUS = re.compile(r"\b(?:not[ _-]+released|non libérée?)\b", re.I)
 TAX = re.compile(r"\b(?:tax(?:es)?|gst|hst|qst|tps|tvq|cra|impôts?|déductions?)\b", re.I)
 CITED = re.compile(r"https://(?:[\w-]+\.)*(?:canada\.ca|gc\.ca|revenuquebec\.ca|gouv\.qc\.ca|quebec\.ca|gov\.bc\.ca|ontario\.ca)/", re.I)
 
@@ -35,6 +36,8 @@ def outcomes(rows, now):
                 item["seconds"] = round(ts - started, 1)
                 if STOP.search(text):
                     item["status"] = "dead_end"
+                elif INTERNAL_STATUS.search(text):
+                    item["status"] = "internal_status"
                 elif tax and re.search(r"\d", text) and not CITED.search(text):
                     item["status"] = "check_source"
                 elif ts - started > 90:

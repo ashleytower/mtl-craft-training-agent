@@ -15,7 +15,11 @@ import type { Express, Request, Response } from "express";
 import { hermesIdentityFromRequest } from "./_core/hermesService";
 import * as beverage from "./beverageClient";
 import { displayMeasure, parseSpec } from "./recipeInput";
-import { measurable, scaleFormula, type ScaleRequest, type ScaleResult, type NormalizedFormula } from "./beverageScaling";
+import {
+  divide, formatExact, measurable, parseRational, scaleFormula, sum, toDecimal,
+  type ScaleRequest, type ScaleResult, type NormalizedFormula, type Rational,
+} from "./beverageScaling";
+import { canonicalUnit } from "@shared/units";
 import { swapSugar } from "./sugarSwap";
 import { embedToLiteral } from "./knowledgeEmbedding";
 import { isLocalTranscript } from "./knowledgeCorpus";
@@ -85,15 +89,29 @@ async function recipeCatalogue(identity: Parameters<typeof beverage.listApproved
   return { formulas, incomplete, warning: crm ? undefined : "Cocktail catalogue unavailable. Showing saved recipes only." };
 }
 
-/** One approved formula by id or exact name (any case). Never guesses between two. */
+// One resolution order for catalogue search, preparation and calculation.
+// Only a whole cocktail name can take a drink suffix or a regular plural.
+// Never auto-select a partial, misspelling, flavoured variant or jelly.
+function recipeMatches(rows: ApprovedFormula[], wanted: string) {
+  const key = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+  const name = key(wanted);
+  const exact = rows.filter(f => f.id === wanted.trim() || key(f.name) === name);
+  if (exact.length) return exact;
+  const drink = name.replace(/ (?:cocktail|drink)s?$/, "");
+  return rows.filter(f => {
+    if (f.product_category !== "cocktail") return false;
+    const base = key(f.name);
+    const plural = /[^aeiou]y$/.test(base) ? base.slice(0, -1) + "ies"
+      : base + (/(?:s|x|z|ch|sh)$/.test(base) ? "es" : "s");
+    return drink === base || drink === plural;
+  });
+}
+
 function findApproved(
   approved: ApprovedFormula[],
   wanted: string
 ): { formula: ApprovedFormula } | { status: number; body: Record<string, unknown> } {
-  const name = wanted.trim().toLowerCase();
-  const matches = approved.filter(
-    f => f.id === wanted.trim() || f.name.trim().toLowerCase() === name
-  );
+  const matches = recipeMatches(approved, wanted);
   if (matches.length === 0) {
     return {
       status: 404,
@@ -143,6 +161,33 @@ function batchAmount(value: string, fraction?: string, unit?: string): string {
   return /^0(?:\.0+)?$/.test(short) ? fraction : "≈" + short;
 }
 
+const isGarnish = (c: ScaleResult["components"][number]) =>
+  c.role === "garnish" || c.unit === "garnish";
+
+function drinkSummary(result: ScaleResult): string | null {
+  const output = result.scaledYield;
+  if (!output?.unit || canonicalUnit(output.unit) !== "drink") return null;
+  const mix = result.components.filter(c => !isGarnish(c));
+  if (mix.length < 2) return null;
+  const unit = canonicalUnit(mix[0].unit);
+  if (!["oz", "fl oz", "ml", "cl", "dl", "l"].includes(unit) ||
+      mix.some(c => canonicalUnit(c.unit) !== unit)) return null;
+
+  // Sum the exact input measures, never displayed approximations. Keep oz as
+  // written, with no density or national fluid-ounce assumption.
+  const measures = mix.map(c => c.scaledQuantityExact ?? c.scaledQuantity);
+  const servings = output.exact ?? output.value;
+  if (servings.length > 80 || measures.some(m => m.length > 80)) return null;
+  const count = parseRational(servings, "Drinks");
+  if (count.n <= count.d) return null;
+  const total = sum(measures.map(m => parseRational(m, "Measure")));
+  const display = (amount: Rational) => {
+    const decimal = toDecimal(amount);
+    return displayMeasure(batchAmount(decimal.text, decimal.isExact ? undefined : formatExact(amount), unit), unit);
+  };
+  return `${display(total)} total · ${display(divide(total, count))} per drink`;
+}
+
 function batchCard(result: ScaleResult, request: ScaleRequest): string {
   const output = result.scaledYield;
   const target = request.mode === "inputGrams" ? `${request.grams} g mix`
@@ -153,9 +198,11 @@ function batchCard(result: ScaleResult, request: ScaleRequest): string {
   for (const c of result.components) {
     const value = batchAmount(c.scaledQuantity, c.scaledQuantityExact, c.unit);
     const line = `${c.ingredientName} ${displayMeasure(value, c.unit)}`;
-    if (c.role === "garnish" || c.unit === "garnish") garnish.push(line);
+    if (isGarnish(c)) garnish.push(line);
     else lines.push(line);
   }
+  const summary = drinkSummary(result);
+  if (summary) lines.push(summary);
   if (garnish.length) lines.push("Garnish · " + garnish.join(", "));
   return lines.join("\n");
 }
@@ -275,7 +322,9 @@ export function registerHermesRoutes(app: Express) {
 
     try {
       const { formulas, incomplete, warning } = await recipeCatalogue(identity);
+      const match = req.query?.match;
       res.json({
+        ...(typeof match === "string" && { match_ids: recipeMatches(formulas, match).map(f => f.id) }),
         incomplete, warning,
         count: formulas.length,
         formulas: formulas.map(f => ({
@@ -616,8 +665,11 @@ export function registerHermesRoutes(app: Express) {
 
     try {
       const result = scaleFormula(input, scaleRequest);
+      // A kitchen calculation has no production lifecycle. Keep the release
+      // status on the internal plan, out of both text and voice answers.
       res.json({
-        ...result,
+        name: result.name,
+        scaledYield: result.scaledYield,
         source, card: batchCard(result, scaleRequest),
         formulaVersionId: result.formulaVersionId || null,
         // Scaling is when someone is about to make the thing, so the method

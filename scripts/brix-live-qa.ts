@@ -354,6 +354,19 @@ async function formulaBoundaryChecks() {
     JSON.stringify(ambiguous)
   );
 
+  // Read the actual drink by its plural, as it arrives in a batch request.
+  // Keep the check valid when an operator revises the ingredient quantities.
+  const cocktail = approved.find(f => f.name === "Espresso Martini" && f.product_category === "cocktail");
+  const drinkBatch = await api("/api/hermes/scale", {
+    method: "POST",
+    body: JSON.stringify({ formula: "Espresso Martinis", request: { mode: "multiplier", multiplier: 50 } }),
+  });
+  check("plural drink request finds the cocktail even with similarly named jellies",
+    Boolean(cocktail) && drinkBatch.status === 200 && drinkBatch.body.formulaVersionId === cocktail?.id);
+  check("the kitchen answer excludes internal production labels",
+    drinkBatch.status === 200 && !("status" in drinkBatch.body) &&
+    typeof drinkBatch.body.card === "string" && !/not[ _-]+released/i.test(drinkBatch.body.card));
+
   const jalapeno = approved.find(f => f.name === "Jalapeno");
   const jalapenoLines = (jalapeno?.components ?? []) as Array<{ ingredient_name: string }>;
   const jalapenoNames = jalapenoLines.map(c => c.ingredient_name.toLowerCase());

@@ -26,6 +26,7 @@ import re
 import unicodedata
 from pathlib import Path
 import urllib.error
+import urllib.parse
 import urllib.request
 
 DEFAULT_BASE_URL = "http://localhost:3000"
@@ -171,10 +172,16 @@ def _words(text):
     return set(re.findall(r"\w+", "".join(c for c in text if not unicodedata.combining(c))))
 
 
+def _catalogue(base, token, name):
+    suffix = "?" + urllib.parse.urlencode({"match": name.strip()}) if name else ""
+    return _call(f"{base}/api/hermes/formulas{suffix}", token)
+
+
 def cmd_list(args):
     base, token = _config()
-    result = _call(f"{base}/api/hermes/formulas", token)
+    result = _catalogue(base, token, args.search)
     if args.search:
+        preferred = set(result.pop("match_ids", []))
         search = args.search.strip()
         terms = _words(search)
         # Do not forward free-form messages, quantities or unrelated names.
@@ -182,13 +189,14 @@ def cmd_list(args):
         for row in result["formulas"]:
             vocabulary.update(_words(row["name"]))
         phrase = " ".join(word for word in search.casefold().split() if word in vocabulary)
-        kind = _recipe_kind(phrase) if phrase else None
+        kind = _recipe_kind(phrase) if phrase and not preferred else None
         matches = []
         for row in result["formulas"]:
             words = _words(row["name"])
             common = len(terms & words)
-            if common or search.casefold() in row["name"].casefold():
-                rank = (row["name"].casefold() == search.casefold(), common,
+            matched = row.get("id") in preferred
+            if matched or common or search.casefold() in row["name"].casefold():
+                rank = (matched, row["name"].casefold() == search.casefold(), common,
                         kind is not None and row.get("product_category") == kind)
                 matches.append((rank, row))
         matches.sort(key=lambda match: match[0], reverse=True)
@@ -210,7 +218,6 @@ def cmd_drafts(args):
     base, token = _config()
     path = f"{base}/api/hermes/drafts"
     if args.search:
-        import urllib.parse
         path += "?search=" + urllib.parse.quote(args.search)
     result = _call(path, token)
     print(json.dumps({"ok": True, **result}, indent=2))
@@ -219,11 +226,12 @@ def cmd_drafts(args):
 def cmd_method(args):
     """How an approved formula is made. Never invents steps when none exist."""
     base, token = _config()
-    result = _call(f"{base}/api/hermes/formulas", token)
+    result = _catalogue(base, token, args.formula)
+    preferred = set(result.get("match_ids", []))
     wanted = args.formula.strip().lower()
     matches = [
         f for f in result.get("formulas", [])
-        if f.get("id") == args.formula.strip() or (f.get("name") or "").strip().lower() == wanted
+        if f.get("id") in preferred or f.get("id") == args.formula.strip() or (f.get("name") or "").strip().lower() == wanted
     ]
     if not matches:
         _fail(
@@ -232,7 +240,7 @@ def cmd_method(args):
         )
     if len(matches) > 1:
         _fail(
-            f'"{args.formula}" matches {len(matches)} approved formulas. Use the id.',
+            f'"{args.formula}" matches {len(matches)} recipes. Use the id.',
             {"candidates": [{"id": f.get("id"), "name": f.get("name")} for f in matches]},
         )
     formula = matches[0]
@@ -256,7 +264,6 @@ def cmd_knowledge(args):
     and do not adjust a timestamp to look tidier.
     """
     base, token = _config()
-    import urllib.parse
     path = f"{base}/api/hermes/knowledge?q=" + urllib.parse.quote(args.query)
     if args.limit:
         path += f"&limit={int(args.limit)}"
@@ -462,6 +469,7 @@ def cmd_scale(args):
             _fail("--name and --makes apply to a recipe supplied with --item")
         source = {"formula": args.formula}
     result = _call(f"{base}/api/hermes/scale", token, {**source, "request": request})
+    result.pop("status", None)  # Also protect chats while older API builds drain.
     print(result["card"] if args.brief else json.dumps({"ok": True, **result}, indent=2))
 
 

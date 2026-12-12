@@ -47,10 +47,11 @@ Use a named yield like cookies, servings or drinks consistently at both ends.
 If missing, check context and saved notes before asking how many one batch makes.
 
 For a saved recipe start with `list --brief --search "espresso martini cocktail"`.
-Use a short recipe name and type only. Jev receives the search phrase to
-prioritize similar drinks, syrups or jellies. Never send personal details,
+Use a short recipe name and type only. Exact names and regular plurals of
+cocktails take priority. For ambiguous searches Jev helps order similar recipes. Never send personal details,
 whole messages, recipe lines or quantities. Check exact names and categories.
-The hint only affects ordering. Check suggestions for possible voice transcription errors. Use the returned id with scale or method to read all measurements. If necessary shorten the name or use `list`
+Check suggestions for possible voice transcription errors. Use the returned id
+with scale or method to read all measurements. If necessary shorten the name or use `list`
 without arguments for the full catalogue. `source: crm` is a one-drink recipe
 from the cocktail catalogue. It scales like any other recipe. Only beverage
 version IDs work for production batch records.
@@ -370,9 +371,11 @@ python3 skills/beverage/formula-scaling/scripts/beverage.py scale \
 
 ## Reading the result
 
-Send just the `--brief` text for a batch. Keep ≈ on approximations. For
-follow-up calculations use the original amounts and exact fractions in the
-full response (omit `--brief`). Scaling never releases a production batch.
+For a batch, send the `--brief` text or the `card` field if you got JSON.
+Keep ≈ on approximations. Keep totals, per-drink quantities and garnish
+where provided. Never add a production status or repeat a previous footer.
+For follow-up calculations use the original amounts and exact fractions
+in the full response (omit `--brief`).
 
 ## When a lookup or calculation fails
 
