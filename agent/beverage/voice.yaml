@@ -1,0 +1,21 @@
+# Brix uses the Mac's own voices and locally cached multilingual Whisper.
+voice:
+  auto_tts: true
+  auto_tts_mode: voice_only
+stt:
+  enabled: true
+  provider: brix_local
+  providers:
+    brix_local:
+      type: command
+      command: /opt/homebrew/bin/python3 "$HOME/.hermes/profiles/beverage/speech.py" listen {input_path} {output_path}
+      timeout: 180
+tts:
+  provider: brix_mac
+  providers:
+    brix_mac:
+      type: command
+      command: /opt/homebrew/bin/python3 "$HOME/.hermes/profiles/beverage/speech.py" speak {input_path} {output_path}
+      output_format: ogg
+      voice_compatible: true
+      timeout: 45
